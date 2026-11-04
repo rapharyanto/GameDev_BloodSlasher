@@ -246,64 +246,7 @@ MonoBehaviour:
   m_ShadowLayerMask: 1
   m_RenderingLayers: 1
   m_ShadowRenderingLayers: 1
---- !u!1001 &238686262
-PrefabInstance:
-  m_ObjectHideFlags: 0
-  serializedVersion: 2
-  m_Modification:
-    serializedVersion: 3
-    m_TransformParent: {fileID: 0}
-    m_Modifications:
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalPosition.x
-      value: 5.3280287
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalPosition.y
-      value: 0.00000006353399
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalPosition.z
-      value: -1.3771292
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalRotation.w
-      value: 1
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalRotation.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalRotation.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalRotation.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.x
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.y
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5262707376444071463, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_LocalEulerAnglesHint.z
-      value: 0
-      objectReference: {fileID: 0}
-    - target: {fileID: 5313456068782518071, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
-      propertyPath: m_Name
-      value: Slash Fire VFX
-      objectReference: {fileID: 0}
-    m_RemovedComponents: []
-    m_RemovedGameObjects: []
-    m_AddedGameObjects: []
-    m_AddedComponents: []
-  m_SourcePrefab: {fileID: 100100000, guid: 50f1354827c77ef4b99c4dca0ee3411d, type: 3}
---- !u!1 &260282315
+--- !u!1 &220854775
 GameObject:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
@@ -311,29 +254,53 @@ GameObject:
   m_PrefabAsset: {fileID: 0}
   serializedVersion: 6
   m_Component:
-  - component: {fileID: 260282316}
+  - component: {fileID: 220854776}
+  - component: {fileID: 220854777}
   m_Layer: 0
-  m_Name: VFX_SpawnPoint
+  m_Name: Trail
   m_TagString: Untagged
-  m_Icon: {fileID: 4422084297763085224, guid: 0000000000000000d000000000000000, type: 0}
+  m_Icon: {fileID: 0}
   m_NavMeshLayer: 0
   m_StaticEditorFlags: 0
   m_IsActive: 1
---- !u!4 &260282316
+--- !u!4 &220854776
 Transform:
   m_ObjectHideFlags: 0
   m_CorrespondingSourceObject: {fileID: 0}
   m_PrefabInstance: {fileID: 0}
   m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 260282315}
+  m_GameObject: {fileID: 220854775}
   serializedVersion: 2
-  m_LocalRotation: {x: 0.19251607, y: -0.7067236, z: 0.21042375, w: 0.6474575}
-  m_LocalPosition: {x: 0, y: 1, z: 1}
-  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_LocalRotation: {x: -0.5, y: -0.5, z: -0.5, w: 0.5}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 0.8488953, y: 0.84889364, z: 0.84889454}
   m_ConstrainProportionsScale: 0
   m_Children: []
-  m_Father: {fileID: 1133401128}
-  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
+  m_Father: {fileID: 1363730253}
+  m_LocalEulerAnglesHint: {x: -90, y: 0, z: -90}
+--- !u!114 &220854777
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 220854775}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f3351d65a5e49c64d9002bba88ce89a9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GameUtils::Drakkar.GameUtils.DrakkarTrail
+  Length: 1.136077
+  Steps: 10
+  StepTime: 0
+  EndingSpeed: 7
+  Bounds: 2.5
+  Interpolation: 9
+  Edges: 0
+  Edge1: 0.5
+  Edge2: 0.666666
+  TrailMaterial: {fileID: 2100000, guid: 3803d1d5c35b22a4d9894881dfff8f41, type: 2}
+  Layer: 0
 --- !u!1 &283379521
 GameObject:
   m_ObjectHideFlags: 0
@@ -457,7 +424,7 @@ PrefabInstance:
     - target: {fileID: 1072977646906715755, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
       propertyPath: vfxSpawnPoint
       value: 
-      objectReference: {fileID: 260282316}
+      objectReference: {fileID: 0}
     - target: {fileID: 1072977646906715755, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
       propertyPath: attackSpeedPercent
       value: 200
@@ -541,10 +508,13 @@ PrefabInstance:
     m_RemovedComponents: []
     m_RemovedGameObjects: []
     m_AddedGameObjects:
-    - targetCorrespondingSourceObject: {fileID: 3140321657015505764, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
+    - targetCorrespondingSourceObject: {fileID: -8679921383154817045, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
       insertIndex: -1
-      addedObject: {fileID: 260282316}
+      addedObject: {fileID: 220854776}
     m_AddedComponents:
+    - targetCorrespondingSourceObject: {fileID: 2368745262862584286, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 1141692426}
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
       insertIndex: -1
       addedObject: {fileID: 1363730252}
@@ -666,6 +636,24 @@ Transform:
   m_CorrespondingSourceObject: {fileID: 3140321657015505764, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
   m_PrefabInstance: {fileID: 896061572}
   m_PrefabAsset: {fileID: 0}
+--- !u!1 &1141692420 stripped
+GameObject:
+  m_CorrespondingSourceObject: {fileID: 2368745262862584286, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
+  m_PrefabInstance: {fileID: 896061572}
+  m_PrefabAsset: {fileID: 0}
+--- !u!114 &1141692426
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1141692420}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 988792906e92739449474a43267e2e84, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: GameUtils::Drakkar.Examples.AnimationEvents
+  Trail: {fileID: 220854777}
 --- !u!1 &1221559239
 GameObject:
   m_ObjectHideFlags: 0
@@ -852,6 +840,11 @@ CapsuleCollider:
   m_Height: 1.3318824
   m_Direction: 1
   m_Center: {x: 0.000002203688, y: 0.40705973, z: 0.0011536792}
+--- !u!4 &1363730253 stripped
+Transform:
+  m_CorrespondingSourceObject: {fileID: -8679921383154817045, guid: 8d84c303d38dfcf47a934eb79515cc7d, type: 3}
+  m_PrefabInstance: {fileID: 896061572}
+  m_PrefabAsset: {fileID: 0}
 --- !u!1 &1396353774
 GameObject:
   m_ObjectHideFlags: 0
@@ -964,6 +957,83 @@ MeshFilter:
   m_PrefabAsset: {fileID: 0}
   m_GameObject: {fileID: 1396353774}
   m_Mesh: {fileID: 10202, guid: 0000000000000000e000000000000000, type: 0}
+--- !u!1 &1467578815
+GameObject:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  serializedVersion: 6
+  m_Component:
+  - component: {fileID: 1467578819}
+  - component: {fileID: 1467578818}
+  - component: {fileID: 1467578817}
+  - component: {fileID: 1467578816}
+  m_Layer: 0
+  m_Name: DrakkerUpdater
+  m_TagString: Untagged
+  m_Icon: {fileID: 0}
+  m_NavMeshLayer: 0
+  m_StaticEditorFlags: 0
+  m_IsActive: 1
+--- !u!114 &1467578816
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1467578815}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 628557688023fba4b8e58d004aaacf45, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Drakkar::Drakkar.DrakkarUpdater
+  PreUpdateSlots: 100
+  NormalUpdateSlots: 1000
+  PostUpdateSlots: 100
+  PreLateUpdateSlots: 30
+  LateUpdateSlots: 400
+  PostLateUpdateSlots: 30
+  FixedUpdateSlots: 10
+--- !u!114 &1467578817
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1467578815}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 0984cf082085f0e429bf56329c69c7ed, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Drakkar::Drakkar.DrakkarUpdaterPost
+--- !u!114 &1467578818
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1467578815}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d088f73d4d2f7694493ea80d35f89b7a, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Drakkar::Drakkar.DrakkarUpdaterPre
+--- !u!4 &1467578819
+Transform:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 1467578815}
+  serializedVersion: 2
+  m_LocalRotation: {x: 0, y: 0, z: 0, w: 1}
+  m_LocalPosition: {x: 0, y: 0, z: 0}
+  m_LocalScale: {x: 1, y: 1, z: 1}
+  m_ConstrainProportionsScale: 0
+  m_Children: []
+  m_Father: {fileID: 0}
+  m_LocalEulerAnglesHint: {x: 0, y: 0, z: 0}
 --- !u!1 &1732370120
 GameObject:
   m_ObjectHideFlags: 0
@@ -1087,4 +1157,4 @@ SceneRoots:
   - {fileID: 1396353775}
   - {fileID: 1732370121}
   - {fileID: 933431758}
-  - {fileID: 238686262}
+  - {fileID: 1467578819}
