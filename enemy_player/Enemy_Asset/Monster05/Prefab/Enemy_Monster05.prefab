@@ -80,6 +80,9 @@ PrefabInstance:
     - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 071035919658fc84e8be0710bb62c512, type: 3}
       insertIndex: -1
       addedObject: {fileID: 7623715515422006674}
+    - targetCorrespondingSourceObject: {fileID: 919132149155446097, guid: 071035919658fc84e8be0710bb62c512, type: 3}
+      insertIndex: -1
+      addedObject: {fileID: 3861339206369133260}
   m_SourcePrefab: {fileID: 100100000, guid: 071035919658fc84e8be0710bb62c512, type: 3}
 --- !u!1 &3391589880174803905 stripped
 GameObject:
@@ -177,10 +180,35 @@ MonoBehaviour:
   attackHitDelay: 0.85
   attackDuration: 2.33
   attackAngle: 140
+  useColliderHitCheck: 1
+  hitRadius: 1
+  hitReach: 1.1
+  hitHeight: 0.9
+  hitLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
   staggerDuration: 0.5
   knockbackForce: 3
   speedParam: Speed
   attackTrigger: Attack
   hitTrigger: GetHit
   dieTrigger: Die
+  debugLogs: 1
+--- !u!114 &3861339206369133260
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3391589880174803905}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: e1d713365d4f65f49aa58b109af521ab, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.BloodHitEffect
+  bloodPrefab: {fileID: 1390553323423730631, guid: f2ceb9f64b1194b4a87826a1cc3a690e, type: 3}
+  scalePer10Damage: 1
+  minScale: 0.6
+  maxScale: 1.6
+  heightOffset: 0
   debugLogs: 1

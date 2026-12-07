@@ -141,6 +141,20 @@ namespace EPCombat
                 return;
             }
 
+            // Kalau hero sudah mati, berhenti menyerang mayat.
+            if (IsTargetDead())
+            {
+                if (_attackRoutine != null)
+                {
+                    StopCoroutine(_attackRoutine);
+                    _attackRoutine = null;
+                }
+                _attacking = false;
+                CurrentState = State.Idle;
+                UpdateAnimatorSpeed();
+                return;
+            }
+
             if (Time.time < _staggerUntil)
             {
                 CurrentState = State.Stagger;
@@ -182,6 +196,7 @@ namespace EPCombat
         {
             if (CurrentState == State.Dead) return;
             if (target == null) { SlowDown(); return; }
+            if (IsTargetDead()) { SlowDown(); return; }
 
             // Biarkan knockback fisika bekerja saat stagger
             if (Time.time < _staggerUntil) return;
@@ -210,6 +225,14 @@ namespace EPCombat
         }
 
         // ---------------------------------------------------------------- gerak
+
+        /// <summary>True kalau target (hero) sudah mati -> AI berhenti nyerang.</summary>
+        private bool IsTargetDead()
+        {
+            if (target == null) return false;
+            Health hp = target.GetComponentInParent<Health>();
+            return hp != null && hp.IsDead;
+        }
 
         private static Vector3 Flat(Vector3 v)
         {

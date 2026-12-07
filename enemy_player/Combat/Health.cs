@@ -25,6 +25,19 @@ namespace EPCombat
         [Header("Debug")]
         public bool debugLogs = true;
 
+        /// <summary>Batas waktu (Time.time) sampai kapan entitas ini kebal damage.</summary>
+        private float _invulnerableUntil = -1f;
+
+        /// <summary>True kalau sedang kebal damage (dipakai saat dash / i-frame).</summary>
+        public bool IsInvulnerable { get { return Time.time < _invulnerableUntil; } }
+
+        /// <summary>Bikin kebal damage selama beberapa detik (contoh: saat dash).</summary>
+        public void GrantInvulnerability(float seconds)
+        {
+            if (seconds <= 0f) return;
+            _invulnerableUntil = Mathf.Max(_invulnerableUntil, Time.time + seconds);
+        }
+
         public float MaxHealth { get { return maxHealth; } }
         public float CurrentHealth { get; private set; }
         public float HealthPercent { get { return maxHealth <= 0f ? 0f : Mathf.Clamp01(CurrentHealth / maxHealth); } }
@@ -49,6 +62,13 @@ namespace EPCombat
         {
             if (IsDead) return false;
             if (info.amount <= 0f) return false;
+
+            // i-frame (misal saat hero dash)
+            if (IsInvulnerable)
+            {
+                if (debugLogs) Debug.Log("[COMBAT] " + name + " kebal (i-frame), damage diabaikan.");
+                return false;
+            }
 
             // i-frame: cegah kena damage berkali-kali dalam satu tebasan
             if (invulnerabilityDuration > 0f && Time.time - LastDamageTime < invulnerabilityDuration)
