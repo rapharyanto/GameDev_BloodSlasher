@@ -642,7 +642,7 @@ namespace EPCombat.EditorTools
             heroDeath.reviveTriggerName = "Revive";
             heroDeath.disableControls = true;
             heroDeath.freezeRigidbody = true;
-            heroDeath.disableColliders = false;
+            heroDeath.swapCollidersOnDeath = true;
             heroDeath.debugLogs = true;
 
             // ---------- HUD ----------
@@ -759,6 +759,8 @@ namespace EPCombat.EditorTools
             hud.dash = dash;
             hud.healthFill = redFill;
             hud.dashFill = blueFill;
+            hud.healthBarColor = new Color(0.86f, 0.09f, 0.09f, 1f);   // bar nyawa hero = MERAH
+            if (redFill != null) redFill.color = hud.healthBarColor;
 
             EditorUtility.SetDirty(hud);
 

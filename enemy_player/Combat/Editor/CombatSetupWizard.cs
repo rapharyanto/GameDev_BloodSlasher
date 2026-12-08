@@ -355,11 +355,13 @@ namespace EPCombat.EditorTools
             spawner.enemyPrefab = enemyPrefab;
             spawner.spawnPoints = new Transform[] { spawnGo.transform };
             spawner.spawnRadius = 0.6f;
-            spawner.spawnOnStart = false;   // enemy sudah ditaruh langsung di scene -> biar tidak dobel
+            spawner.spawnOnStart = true;    // looping: spawn 1 per 1 terus-menerus
             spawner.startDelay = 1.5f;
-            spawner.spawnInterval = 6f;
+            spawner.delayAfterDeath = 1.2f;
+            spawner.spawnInterval = 1.5f;
             spawner.maxAlive = 1;
-            spawner.maxTotal = 1;           // cuma 1x spawn
+            spawner.maxTotal = 0;           // 0 = tanpa batas (looping selamanya)
+            spawner.facePlayerOnSpawn = true;
             spawner.debugLogs = true;
 
             // ---------- TARUH 1 ENEMY LANGSUNG DI SCENE (biar kelihatan di Hierarchy) ----------

@@ -8,11 +8,12 @@ namespace EPCombat
     /// - Begitu HP habis (event Health.Died), animasi "Fire_Death" diputar lewat trigger "Die".
     /// - Semua kontrol pemain dimatikan (MID_Player, HeroDash, HeroAttackHitbox, HeroAutoAim,
     ///   HeroHitReaction) supaya animasi mati nggak ketimpa animasi lain.
+    /// - COLLIDER DITUKAR: CapsuleCollider (berdiri) DIMATIKAN, BoxCollider (rebah) DINYALAKAN.
+    ///   Ini yang bikin mayat punya bentuk collider yang benar dan tidak ada "tiang"
+    ///   tak terlihat di sekitar mayat.
     /// - Rigidbody dibekukan biar mayat nggak geser.
     /// - Revive() buat bangkit lagi (trigger "Revive" -> balik ke Fire_Idle).
     ///   Kalau autoRespawn dicentang, hero bangkit sendiri setelah respawnDelay detik.
-    ///
-    /// Knob penting: dieTriggerName, autoRespawn, respawnDelay, disableColliders.
     /// </summary>
     [RequireComponent(typeof(Health))]
     [DefaultExecutionOrder(-20)]
@@ -29,8 +30,25 @@ namespace EPCombat
         public bool disableControls = true;
         [Tooltip("Bekukan posisi & rotasi mayat (Rigidbody FreezeAll).")]
         public bool freezeRigidbody = true;
-        [Tooltip("Matikan collider tubuh biar monster nggak nabrak mayat.")]
-        public bool disableColliders = false;
+
+        [Header("Tukar Collider Saat Mati")]
+        [Tooltip("ON = CapsuleCollider dimatikan dan BoxCollider dinyalakan selama hero mati.")]
+        public bool swapCollidersOnDeath = true;
+
+        [Tooltip("Collider badan saat BERDIRI yang akan dimatikan. Kosong = auto ambil CapsuleCollider.")]
+        public Collider standingCollider;
+
+        [Tooltip("Collider mayat saat REBAH yang akan dinyalakan. Kosong = auto ambil BoxCollider.")]
+        public Collider corpseCollider;
+
+        [Tooltip("Ukuran BoxCollider mayat (lebar, tinggi, panjang) dalam meter.")]
+        public Vector3 corpseBoxSize = new Vector3(0.75f, 0.45f, 1.7f);
+
+        [Tooltip("Tinggi titik tengah BoxCollider mayat dari pivot (meter).")]
+        public float corpseBoxHeight = 0.22f;
+
+        [Tooltip("Matikan juga collider lain (mis. SphereCollider trigger) selama mati.")]
+        public bool disableOtherColliders = false;
 
         [Header("Respawn (opsional)")]
         [Tooltip("ON = hero otomatis bangkit lagi setelah respawnDelay detik.")]
@@ -56,6 +74,10 @@ namespace EPCombat
         private RigidbodyConstraints _originalConstraints;
         private bool _capturedConstraints;
         private Coroutine _respawnRoutine;
+
+        private bool _standingWasEnabled = true;
+        private bool _corpseWasEnabled;
+        private bool _capturedColliderState;
 
         private int _dieHash;
         private int _reviveHash;
@@ -87,6 +109,26 @@ namespace EPCombat
             {
                 _originalConstraints = _rb.constraints;
                 _capturedConstraints = true;
+            }
+
+            ResolveColliders();
+        }
+
+        /// <summary>Cari CapsuleCollider (berdiri) dan BoxCollider (mayat) kalau belum di-assign.</summary>
+        private void ResolveColliders()
+        {
+            if (standingCollider == null) standingCollider = GetComponent<CapsuleCollider>();
+            if (corpseCollider == null) corpseCollider = GetComponent<BoxCollider>();
+
+            if (corpseCollider != null)
+            {
+                BoxCollider box = corpseCollider as BoxCollider;
+                if (box != null)
+                {
+                    box.size = corpseBoxSize;
+                    box.center = new Vector3(0f, corpseBoxHeight, 0f);
+                    box.isTrigger = false;
+                }
             }
         }
 
@@ -137,7 +179,10 @@ namespace EPCombat
                 _animator.SetTrigger(_dieHash);
             }
 
-            // 4. Bekukan gerak
+            // 4. Tukar collider: capsule (berdiri) OFF -> box (rebah) ON
+            ApplyCorpseColliders(true);
+
+            // 5. Bekukan gerak
             if (_rb != null)
             {
                 _rb.linearVelocity = Vector3.zero;
@@ -145,16 +190,47 @@ namespace EPCombat
                 if (freezeRigidbody) _rb.constraints = RigidbodyConstraints.FreezeAll;
             }
 
-            if (disableColliders && _colliders != null)
-            {
-                for (int i = 0; i < _colliders.Length; i++)
-                    if (_colliders[i] != null) _colliders[i].enabled = false;
-            }
-
-            if (debugLogs) Debug.Log("[COMBAT] Hero MATI -> animasi " + dieTriggerName + " (Fire_Death)");
+            if (debugLogs) Debug.Log("[COMBAT] Hero MATI -> animasi " + dieTriggerName + " (Fire_Death), collider ditukar ke Box.");
 
             if (autoRespawn)
                 _respawnRoutine = StartCoroutine(RespawnRoutine());
+        }
+
+        /// <summary>
+        /// Matikan collider berdiri, nyalakan collider mayat.
+        /// Dipanggil dengan true saat mati, false saat bangkit.
+        /// </summary>
+        private void ApplyCorpseColliders(bool dead)
+        {
+            if (!swapCollidersOnDeath) return;
+
+            if (!_capturedColliderState)
+            {
+                if (standingCollider != null) _standingWasEnabled = standingCollider.enabled;
+                if (corpseCollider != null) _corpseWasEnabled = corpseCollider.enabled;
+                _capturedColliderState = true;
+            }
+
+            if (dead)
+            {
+                if (standingCollider != null) standingCollider.enabled = false;
+
+                if (corpseCollider != null)
+                {
+                    BoxCollider box = corpseCollider as BoxCollider;
+                    if (box != null)
+                    {
+                        box.size = corpseBoxSize;
+                        box.center = new Vector3(0f, corpseBoxHeight, 0f);
+                    }
+                    corpseCollider.enabled = true;
+                }
+            }
+            else
+            {
+                if (corpseCollider != null) corpseCollider.enabled = _corpseWasEnabled;
+                if (standingCollider != null) standingCollider.enabled = _standingWasEnabled;
+            }
         }
 
         // ---------------------------------------------------------------- bangkit
@@ -177,17 +253,14 @@ namespace EPCombat
                 _animator.SetInteger(_isAttackHash, 0);
             }
 
+            // Collider balik: box OFF -> capsule ON
+            ApplyCorpseColliders(false);
+
             if (_rb != null)
             {
                 if (_capturedConstraints) _rb.constraints = _originalConstraints;
                 _rb.linearVelocity = Vector3.zero;
                 _rb.angularVelocity = Vector3.zero;
-            }
-
-            if (disableColliders && _colliders != null)
-            {
-                for (int i = 0; i < _colliders.Length; i++)
-                    if (_colliders[i] != null) _colliders[i].enabled = true;
             }
 
             if (_hitReaction != null) _hitReaction.enabled = true;

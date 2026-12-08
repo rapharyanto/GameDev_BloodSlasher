@@ -1129,6 +1129,12 @@ GameObject:
   - component: {fileID: 7201505845367865626}
   - component: {fileID: 8923301157068908259}
   - component: {fileID: 1072977646906715755}
+  - component: {fileID: 5406609185823472524}
+  - component: {fileID: 448675466294824235}
+  - component: {fileID: 1260699329387838884}
+  - component: {fileID: 454786516576565978}
+  - component: {fileID: 544009371897358828}
+  - component: {fileID: 1492156348862070714}
   m_Layer: 0
   m_Name: Hero_Fire_Body
   m_TagString: Untagged
@@ -1269,12 +1275,181 @@ MonoBehaviour:
   m_EditorClassIdentifier: Assembly-CSharp::MID_Player
   moveSpeed: 5
   rotationSpeed: 15
+  movementSmoothTime: 0.08
   jumpForce: 5
   groundCheckDistance: 0.4
   groundLayer:
     serializedVersion: 2
     m_Bits: 0
+  baseAttackDuration: 0.5
+  attackSpeedPercent: 400
+  airAttackHoverForce: 2
   cameraTransform: {fileID: 0}
+  attackValue: 0
+  maxCombo: 4
+  comboResetDelay: 1.2
+--- !u!114 &5406609185823472524
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 68c12358e459a744a944000cf5ec07ad, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.FootstepSfx
+  stepClips:
+  - {fileID: 8300000, guid: fa9042cb24988864aa46ae58e9aec6d4, type: 3}
+  useLoopClip: 1
+  loopFadeSpeed: 8
+  loopVolume: 0.85
+  loopMinSpeed: 0.4
+  speedWindow: 0.12
+  loopPitch: 1
+  strideLength: 2.2
+  minSpeed: 0.5
+  requireGrounded: 1
+  groundLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  groundCheckDistance: 0.45
+  volume: 0.5
+  pitchJitter: 0.08
+  basePitch: 1
+  heightOffset: 0.12
+  minDistance: 2.5
+  maxDistance: 20
+  debugLogs: 0
+  debugStepCount: 0
+  debugSpeed: 0
+  debugLoopVolume: 0
+--- !u!114 &448675466294824235
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: d00cc298a34a40a48857f7e39f67680c, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.SwordSwingSfx
+  swingClips:
+  - {fileID: 8300000, guid: 6be08fa53331e6d4da380ea917ad2c6d, type: 3}
+  attackStateNames:
+  - slash1
+  - slash2
+  - slash3
+  - slash4
+  - slash5
+  - slash6
+  - slash7
+  - slash8
+  - slash9
+  playAtNormalizedTime: 0.02
+  minInterval: 0.12
+  volume: 0.85
+  pitchJitter: 0.08
+  heightOffset: 1.1
+  minDistance: 3
+  maxDistance: 20
+  debugLogs: 0
+--- !u!114 &1260699329387838884
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 837ceb6d9a7869648801bd40b2f6b418, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.Health
+  maxHealth: 100
+  destroyOnDeath: 0
+  destroyDelay: 5
+  invulnerabilityDuration: 0.2
+  debugLogs: 1
+--- !u!114 &454786516576565978
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: aa0283e30b1f19246a02cee3da0e4b01, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.BloodHitSfx
+  bloodClips:
+  - {fileID: 8300000, guid: dcba48cad12937e4ba22ebeaf72ccb53, type: 3}
+  volume: 0.8
+  damageForFullVolume: 25
+  minVolumeScale: 0.45
+  pitchJitter: 0.12
+  minInterval: 0.06
+  heightOffset: 1
+  minDistance: 2.5
+  maxDistance: 25
+  debugLogs: 0
+--- !u!114 &544009371897358828
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: c83bc6520fe6ca34ea33cdebe39c6db2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.HeroDeathSettle
+  enableFix: 1
+  groundLayers:
+    serializedVersion: 2
+    m_Bits: 4294967295
+  rayStartHeight: 2
+  rayDistance: 8
+  fallbackGroundY: -0.475
+  useBodyMeshOnly: 1
+  settleGrace: 0.1
+  maxLiftPerFrame: 0.25
+  maxCorrectionRange: 3
+  contactTolerance: 0.02
+  swapColliderWhenDead: 1
+  corpseBoxSize: {x: 0.75, y: 0.45, z: 1.7}
+  corpseBoxHeight: 0.22
+  landClip: {fileID: 8300000, guid: 53ac12ddeb06b8a4b951a0bc69322d03, type: 3}
+  landVolume: 0.8
+  debugLogs: 1
+--- !u!114 &1492156348862070714
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2368745262862584286}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: f88c6a7db79977545a8147a2d72ce655, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::EPCombat.HeroDashSfx
+  dashClips:
+  - {fileID: 8300000, guid: f11db4559b3ffff45b62e9327fc5535d, type: 3}
+  dashStateName: Hero_Dash
+  playAtNormalizedTime: 0
+  minInterval: 0.2
+  volume: 0.85
+  pitchJitter: 0.06
+  heightOffset: 1
+  minDistance: 3
+  maxDistance: 22
+  debugLogs: 0
 --- !u!1 &2543463962716495942
 GameObject:
   m_ObjectHideFlags: 0

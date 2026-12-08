@@ -5,9 +5,16 @@ using UnityEngine;
 namespace EPCombat
 {
     /// <summary>
-    /// Spawner musuh.
-    /// Taruh script ini di GameObject titik spawn (misal object "spawn" yang sudah kamu buat),
-    /// isi Enemy Prefab, lalu atur interval + jumlah maksimal musuh hidup.
+    /// Spawner musuh dengan pola LOOPING SATU-PER-SATU.
+    ///
+    /// Cara kerja (default):
+    ///  - Muncul 1 musuh.
+    ///  - Tunggu musuh itu MATI.
+    ///  - Beri jeda <see cref="delayAfterDeath"/> detik (biar animasi mati sempat selesai).
+    ///  - Munculkan 1 musuh lagi. Begitu seterusnya, tanpa batas.
+    ///
+    /// Jadi tidak pernah ada dua musuh hidup bersamaan selama maxAlive = 1.
+    /// Kalau mau beberapa musuh sekaligus, tinggal naikkan maxAlive.
     /// </summary>
     public class EnemySpawner : MonoBehaviour
     {
@@ -22,16 +29,27 @@ namespace EPCombat
         [Tooltip("Musuh muncul dalam radius acak di sekitar titik spawn.")]
         public float spawnRadius = 0.6f;
 
-        [Header("Wave")]
+        [Header("Loop Spawn")]
+        [Tooltip("ON = spawner jalan otomatis begitu scene mulai.")]
         public bool spawnOnStart = true;
+
         [Tooltip("Jeda sebelum musuh pertama muncul (detik).")]
         public float startDelay = 1.5f;
-        [Tooltip("Jeda antar spawn (detik).")]
-        public float spawnInterval = 6f;
-        [Tooltip("Jumlah maksimal musuh yang hidup bersamaan.")]
-        public int maxAlive = 3;
-        [Tooltip("Total musuh yang akan di-spawn. 0 = tanpa batas.")]
+
+        [Tooltip("Jeda setelah musuh mati sebelum musuh berikutnya muncul (detik).")]
+        public float delayAfterDeath = 1.2f;
+
+        [Tooltip("Jeda antar spawn kalau maxAlive lebih dari 1 (detik).")]
+        public float spawnInterval = 1.5f;
+
+        [Tooltip("Jumlah maksimal musuh yang hidup bersamaan. 1 = satu per satu.")]
+        public int maxAlive = 1;
+
+        [Tooltip("Total musuh yang akan di-spawn. 0 = tanpa batas (looping selamanya).")]
         public int maxTotal = 0;
+
+        [Tooltip("Musuh menghadap ke arah hero saat muncul.")]
+        public bool facePlayerOnSpawn = true;
 
         [Header("Debug")]
         public bool debugLogs = true;
@@ -42,14 +60,31 @@ namespace EPCombat
 
         public int AliveCount { get { return CountAlive(); } }
         public int SpawnedTotal { get { return _spawnedTotal; } }
+        public bool IsRunning { get { return _loop != null; } }
 
         private void Start()
         {
             if (autoFindByName && (spawnPoints == null || spawnPoints.Length == 0))
                 AutoFindSpawnPoints();
 
-            if (spawnOnStart)
-                _loop = StartCoroutine(SpawnLoop());
+            if (spawnOnStart) StartLoop();
+        }
+
+        /// <summary>Mulai (atau lanjutkan) loop spawn. Dipanggil otomatis dari Start.</summary>
+        public void StartLoop()
+        {
+            if (_loop != null) return;
+            _loop = StartCoroutine(SpawnLoop());
+        }
+
+        /// <summary>Hentikan loop spawn.</summary>
+        public void StopLoop()
+        {
+            if (_loop != null)
+            {
+                StopCoroutine(_loop);
+                _loop = null;
+            }
         }
 
         private void AutoFindSpawnPoints()
@@ -78,13 +113,29 @@ namespace EPCombat
             {
                 PruneDead();
 
-                bool totalHabis = maxTotal > 0 && _spawnedTotal >= maxTotal;
-                if (!totalHabis && CountAlive() < maxAlive)
+                // Sudah mencapai kuota total? Berhenti (kalau maxTotal > 0).
+                if (maxTotal > 0 && _spawnedTotal >= maxTotal)
+                {
+                    if (debugLogs) Debug.Log("[COMBAT] Spawner selesai: total " + _spawnedTotal + " musuh.");
+                    break;
+                }
+
+                // Masih ada slot kosong? Spawn satu.
+                if (CountAlive() < Mathf.Max(1, maxAlive))
+                {
                     SpawnOne();
 
-                if (totalHabis && CountAlive() == 0) break;
-
-                yield return new WaitForSeconds(Mathf.Max(0.1f, spawnInterval));
+                    // Kalau masih ada slot lain, beri jeda antar spawn.
+                    if (CountAlive() < Mathf.Max(1, maxAlive))
+                        yield return new WaitForSeconds(Mathf.Max(0.05f, spawnInterval));
+                    else
+                        yield return new WaitForSeconds(Mathf.Max(0.05f, delayAfterDeath));
+                }
+                else
+                {
+                    // Semua slot terisi -> tunggu sampai ada yang mati.
+                    yield return null;
+                }
             }
 
             _loop = null;
@@ -104,7 +155,10 @@ namespace EPCombat
             Vector2 rnd = Random.insideUnitCircle * spawnRadius;
             Vector3 pos = point.position + new Vector3(rnd.x, 0f, rnd.y);
 
-            GameObject go = Instantiate(enemyPrefab, pos, point.rotation);
+            Quaternion rot = point.rotation;
+            if (facePlayerOnSpawn) rot = RotationTowardsPlayer(pos, rot);
+
+            GameObject go = Instantiate(enemyPrefab, pos, rot);
             _spawnedTotal++;
             go.name = enemyPrefab.name + "_" + _spawnedTotal.ToString("00");
             _alive.Add(go);
@@ -112,6 +166,18 @@ namespace EPCombat
             if (debugLogs) Debug.Log("[COMBAT] Spawn " + go.name + " di " + pos);
 
             return go;
+        }
+
+        private Quaternion RotationTowardsPlayer(Vector3 from, Quaternion fallback)
+        {
+            GameObject player = null;
+            try { player = GameObject.FindGameObjectWithTag("Player"); } catch { player = null; }
+            if (player == null) return fallback;
+
+            Vector3 dir = player.transform.position - from;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.0001f) return fallback;
+            return Quaternion.LookRotation(dir.normalized, Vector3.up);
         }
 
         private Transform PickSpawnPoint()

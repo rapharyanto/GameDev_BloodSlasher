@@ -5,10 +5,18 @@ namespace EPCombat
 {
     /// <summary>
     /// Pembuat damage milik HERO (pedang).
-    /// TIDAK mengubah MID_Player sama sekali: script ini cuma "nebeng" baca state Animator.
-    /// Begitu Animator masuk state slash1..slash9 dan normalizedTime lewat windowStart,
-    /// dia nyalakan OverlapSphere di depan hero dan nge-damage semua enemy di dalamnya
-    /// (1x per tebasan, jadi 1 ayunan nggak bisa nge-damage berkali-kali).
+    ///
+    /// PENTING: damage TIDAK lagi bergantung pada klik kiri.
+    /// Script ini cuma "nebeng" baca state Animator. Damage baru keluar kalau:
+    ///   1. Animator benar-benar sedang memutar salah satu state tebasan (slash1..slash9),
+    ///   2. animasi sudah sampai titik <see cref="windowStart"/> (frame pedang menyabet),
+    ///   3. state itu sudah berjalan minimal <see cref="minStateTime"/> detik
+    ///      (mencegah state yang cuma "kelewat" 1 frame ikut menghasilkan damage),
+    ///   4. sudah lewat <see cref="minSwingInterval"/> detik sejak tebasan terakhir
+    ///      (mencegah spam klik bikin musuh mati dalam sekejap).
+    ///
+    /// Jadi kalau klik kiri di-spam tapi combo-nya belum jalan, musuh TIDAK kena
+    /// damage tambahan. Satu tebasan = satu kali damage per target.
     /// </summary>
     [RequireComponent(typeof(Animator))]
     public class HeroAttackHitbox : MonoBehaviour
@@ -23,11 +31,20 @@ namespace EPCombat
         public LayerMask hitLayers = ~0;
 
         [Header("Damage")]
-        public float damage = 25f;
+        public float damage = 12f;
 
         [Header("Timing (normalized time animasi)")]
         [Tooltip("Kapan damage mulai aktif, 0 = awal animasi, 1 = akhir animasi.")]
-        [Range(0f, 1f)] public float windowStart = 0.18f;
+        [Range(0f, 1f)] public float windowStart = 0.25f;
+
+        [Header("Pengaman Anti-Spam")]
+        [Tooltip("Jeda minimum antar tebasan yang menghasilkan damage (detik). " +
+                 "Menaikkan nilai ini membuat combo terasa lebih 'berat' dan musuh tidak mati sekejap.")]
+        public float minSwingInterval = 0.3f;
+
+        [Tooltip("State tebasan harus sudah berjalan selama ini (detik) sebelum boleh damage. " +
+                 "Mencegah state yang cuma lewat 1 frame ikut menghitung.")]
+        public float minStateTime = 0.06f;
 
         [Header("Nama State Animasi Serangan")]
         public string[] attackStateNames = { "slash1", "slash2", "slash3", "slash4", "slash5", "slash6", "slash7", "slash8", "slash9" };
@@ -43,7 +60,12 @@ namespace EPCombat
 
         private int _lastStateHash;
         private float _prevNormalized;
+        private float _stateEnterTime;
         private bool _swungThisSwing;
+        private float _lastHitTime = -999f;
+
+        /// <summary>Jumlah tebasan yang benar-benar menghasilkan damage (buat debug / validasi).</summary>
+        public int SwingCount { get; private set; }
 
         private void Awake()
         {
@@ -74,33 +96,45 @@ namespace EPCombat
 
             float nt = Mathf.Repeat(st.normalizedTime, 1f);
 
-            // Deteksi tebasan baru: state ganti, atau animasi balik ke awal (combo berulang, misal slash1 -> slash1)
-            if (st.shortNameHash != _lastStateHash || nt + 0.05f < _prevNormalized)
+            // Deteksi tebasan baru: state ganti, atau animasi balik ke awal (combo berulang)
+            bool newSwing = st.shortNameHash != _lastStateHash || nt + 0.05f < _prevNormalized;
+            if (newSwing)
             {
                 _swungThisSwing = false;
                 _hitThisSwing.Clear();
+                _stateEnterTime = Time.time;
             }
 
             _lastStateHash = st.shortNameHash;
             _prevNormalized = nt;
 
-            if (!_swungThisSwing && nt >= windowStart)
-            {
-                _swungThisSwing = true;
-                DoHit();
-            }
+            if (_swungThisSwing) return;
+
+            // 1. animasi harus sudah masuk frame sabetan
+            if (nt < windowStart) return;
+
+            // 2. state harus sudah "hidup" cukup lama (bukan state yang kelewat 1 frame)
+            if (Time.time - _stateEnterTime < minStateTime) return;
+
+            // 3. pengaman anti-spam: satu tebasan per minSwingInterval
+            if (Time.time - _lastHitTime < minSwingInterval) return;
+
+            _swungThisSwing = true;
+            DoHit();
         }
 
         private void DoHit()
         {
+            _lastHitTime = Time.time;
+            SwingCount++;
+
             Vector3 origin = transform.position
                              + Vector3.up * heightOffset
                              + transform.forward * (reach * 0.5f);
 
             Collider[] hits = Physics.OverlapSphere(origin, radius, hitLayers, QueryTriggerInteraction.Ignore);
 
-            if (debugLogs && hits.Length > 0)
-                Debug.Log("[COMBAT] Hero menebas, " + hits.Length + " collider kena area.");
+            int hitCount = 0;
 
             foreach (Collider c in hits)
             {
@@ -121,10 +155,14 @@ namespace EPCombat
                 Vector3 point = c.ClosestPoint(origin);
 
                 target.TakeDamage(new DamageInfo(damage, point, dir.normalized, gameObject, "HeroSword"));
+                hitCount++;
 
                 if (debugLogs)
-                    Debug.Log("[COMBAT] Hero HIT -> " + c.transform.root.name);
+                    Debug.Log("[COMBAT] Hero tebasan #" + SwingCount + " HIT -> " + c.transform.root.name);
             }
+
+            if (debugLogs && hitCount == 0)
+                Debug.Log("[COMBAT] Hero tebasan #" + SwingCount + " (tidak ada target di area).");
         }
 
         private void OnDrawGizmosSelected()
