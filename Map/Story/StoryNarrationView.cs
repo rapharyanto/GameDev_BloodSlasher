@@ -33,6 +33,16 @@ namespace BloodSlasher.Story
         public AudioSource typeSource;
         public AudioSource uiSource;
 
+        [Tooltip("Volume suara ketikan. Dinaikkan supaya jelas terdengar di atas hujan.")]
+        [Range(0f, 1f)] public float typeVolume = 0.95f;
+
+        [Tooltip("Setiap karakter yang diketik membunyikan SFX (1 = semua karakter).")]
+        [Range(1, 6)] public int typeEveryNthChar = 1;
+
+        [Tooltip("Rentang pitch acak supaya bunyi ketikan tidak monoton.")]
+        public float typePitchMin = 0.94f;
+        public float typePitchMax = 1.10f;
+
         [Tooltip("Peluang memutar guntur tiap detik selama narasi.")]
         [Range(0f, 1f)] public float thunderChancePerSecond = 0.22f;
         [Tooltip("Jeda minimum antar guntur (detik).")]
@@ -117,10 +127,17 @@ namespace BloodSlasher.Story
                 bodyLabel.text = body.Substring(0, i + 1);
                 i++;
 
-                // bunyi ketikan: tidak setiap karakter supaya tidak jadi buzz
+                // Bunyi ketikan mengikuti SETIAP karakter yang muncul (spasi
+                // dilewati supaya tidak jadi desis). Volume dinaikkan dan pitch
+                // divariasikan agar tetap jelas di atas suara hujan.
                 if (!char.IsWhiteSpace(c) && typeSource != null && typeSource.clip != null)
                 {
-                    if ((i & 1) == 0) typeSource.Play();
+                    if (i % Mathf.Max(1, typeEveryNthChar) == 0)
+                    {
+                        typeSource.pitch = Random.Range(typePitchMin, typePitchMax);
+                        typeSource.volume = typeVolume;
+                        typeSource.PlayOneShot(typeSource.clip, typeVolume);
+                    }
                 }
 
                 float wait = perChar;

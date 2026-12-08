@@ -5,33 +5,54 @@ using UnityEngine.UI;
 namespace BloodSlasher.Story
 {
     /// <summary>
-    /// Ikon trofi + panel achievement di main menu.
+    /// Ikon trofi + popup achievement.
     ///
-    /// Semua UI dibuat lewat kode di canvas terpisah (sortingOrder tinggi),
-    /// jadi tata letak menu yang sudah ada TIDAK tersentuh sama sekali.
+    /// Aturan tampil ikon:
+    ///  - HANYA di main menu, dan HANYA kalau pemain sudah menyelesaikan
+    ///    minimal satu ending (happy atau bad). Pemain baru tidak melihat ikon.
+    ///  - Selama loading screen dan selama cerita berjalan ikon disembunyikan.
+    ///    Izinnya default TERSEMBUNYI dan baru dinyalakan bootstrap saat menu siap.
     ///
-    /// Ikon trofi hanya muncul kalau pemain sudah menyelesaikan minimal satu
-    /// ending. Pemain baru melihat menu persis seperti sebelumnya.
+    /// Popup memakai kerangka yang sama dengan Credits dan Settings:
+    /// satu font (bloodcrow), judul merah, teks krem, tanpa kotak.
     /// </summary>
     public class AchievementPanel : MonoBehaviour
     {
-        [Header("Aset (otomatis dari Resources kalau kosong)")]
+        [Header("Aset")]
         public Sprite trophyGold;
         public Sprite trophyLocked;
-        public Font titleFont;   // bloodcrow
-        public Font bodyFont;    // LegacyRuntime
 
         [Header("Penempatan ikon")]
         public Vector2 iconAnchor = new Vector2(1f, 0f);   // kanan bawah
-        public Vector2 iconOffset = new Vector2(-56f, 56f);
-        public float iconSize = 96f;
+        public Vector2 iconOffset = new Vector2(-70f, 70f);
+        public float iconSize = 104f;
+
+        [Header("Audio")]
+        public AudioSource uiSource;
 
         private Canvas _canvas;
-        private GameObject _iconButton;
+        private GameObject _iconRoot;
         private GameObject _panel;
         private CanvasGroup _panelGroup;
         private Text _counterLabel;
+        private Text _subLabel;
+
+        // Baris dibuat sekali, isinya diperbarui lewat Refresh().
+        private Text[] _nameLabels = new Text[2];
+        private Text[] _descLabels = new Text[2];
+        private Image[] _icons = new Image[2];
+
         private bool _open;
+        private bool _iconAllowed = false;   // default TERSEMBUNYI
+
+        private const int SortingOrder = 210;
+
+        // Tata letak baris (relatif ke area isi popup)
+        //   baris 1: nama 644-698, deskripsi 604-668
+        //   baris 2: nama 454-508, deskripsi 414-478
+        // Jarak antar elemen dijaga >= 20 px supaya tidak bertabrakan.
+        private const float Row1Y = 115f;
+        private const float Row2Y = -75f;
 
         // ------------------------------------------------------------------
 
@@ -52,238 +73,165 @@ namespace BloodSlasher.Story
         {
             if (trophyGold == null) trophyGold = Resources.Load<Sprite>("Story/trophy_gold");
             if (trophyLocked == null) trophyLocked = Resources.Load<Sprite>("Story/trophy_locked");
-            if (titleFont == null) titleFont = Resources.Load<Font>("Story/bloodcrow");
-            if (bodyFont == null)
-            {
-                try { bodyFont = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); }
-                catch { bodyFont = null; }
-            }
         }
 
         // ------------------------------------------------------------------
-        // Membangun UI
+        // Ikon trofi di pojok
         // ------------------------------------------------------------------
-
-        private Canvas EnsureCanvas()
-        {
-            if (_canvas != null) return _canvas;
-
-            GameObject go = new GameObject("AchievementCanvas");
-            go.transform.SetParent(transform, false);
-
-            _canvas = go.AddComponent<Canvas>();
-            _canvas.renderMode = RenderMode.ScreenSpaceOverlay;
-            _canvas.sortingOrder = 50;   // di atas canvas menu
-
-            CanvasScaler scaler = go.AddComponent<CanvasScaler>();
-            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-            scaler.referenceResolution = new Vector2(1920f, 1080f);
-            scaler.matchWidthOrHeight = 0.5f;
-
-            go.AddComponent<GraphicRaycaster>();
-            return _canvas;
-        }
 
         private void BuildIcon()
         {
-            EnsureCanvas();
+            if (_canvas == null) _canvas = StoryUiStyle.CreateCanvas("AchievementCanvas", transform, SortingOrder);
 
-            _iconButton = new GameObject("TrophyButton", typeof(RectTransform));
-            _iconButton.transform.SetParent(_canvas.transform, false);
+            _iconRoot = new GameObject("TrophyButton", typeof(RectTransform));
+            _iconRoot.transform.SetParent(_canvas.transform, false);
 
-            RectTransform rt = _iconButton.GetComponent<RectTransform>();
-            rt.anchorMin = iconAnchor;
-            rt.anchorMax = iconAnchor;
-            rt.pivot = iconAnchor;
-            rt.anchoredPosition = iconOffset;
-            rt.sizeDelta = new Vector2(iconSize, iconSize);
+            RectTransform rt = _iconRoot.GetComponent<RectTransform>();
+            StoryUiStyle.Place(rt, iconAnchor, iconOffset, new Vector2(iconSize, iconSize));
 
-            Image img = _iconButton.AddComponent<Image>();
+            Image img = _iconRoot.AddComponent<Image>();
             img.sprite = trophyGold;
             img.preserveAspect = true;
             img.raycastTarget = true;
 
-            Button btn = _iconButton.AddComponent<Button>();
+            Button btn = _iconRoot.AddComponent<Button>();
             btn.targetGraphic = img;
             btn.onClick.AddListener(Toggle);
 
-            // angka kecil "1/2" di bawah ikon
-            _counterLabel = MakeText(_iconButton.transform, "Counter", "1/2",
-                                     22, TextAnchor.MiddleCenter, bodyFont, new Color(0.95f, 0.85f, 0.55f));
-            RectTransform crt = _counterLabel.rectTransform;
-            crt.anchorMin = new Vector2(0.5f, 0f);
-            crt.anchorMax = new Vector2(0.5f, 0f);
-            crt.pivot = new Vector2(0.5f, 1f);
-            crt.anchoredPosition = new Vector2(0f, -4f);
-            crt.sizeDelta = new Vector2(120f, 30f);
+            _counterLabel = StoryUiStyle.MakeText(_iconRoot.transform, "Counter", "0/2",
+                                                  StoryUiStyle.SizeIconCounter, StoryUiStyle.Gold,
+                                                  TextAnchor.MiddleCenter);
+            StoryUiStyle.Place(_counterLabel.rectTransform, new Vector2(0.5f, 0f),
+                               new Vector2(0f, -6f), new Vector2(160f, 34f));
         }
+
+        // ------------------------------------------------------------------
+        // Popup
+        // ------------------------------------------------------------------
 
         private void BuildPanel()
         {
-            EnsureCanvas();
+            if (_canvas == null) _canvas = StoryUiStyle.CreateCanvas("AchievementCanvas", transform, SortingOrder);
 
-            _panel = new GameObject("AchievementPanel", typeof(RectTransform));
-            _panel.transform.SetParent(_canvas.transform, false);
+            Transform content = StoryUiStyle.BuildPopupFrame(
+                _canvas.transform, "AchievementPanel", "ACHIEVEMENTS", Close,
+                out _panel, out _panelGroup, out _subLabel);
 
-            RectTransform prt = _panel.GetComponent<RectTransform>();
-            prt.anchorMin = Vector2.zero;
-            prt.anchorMax = Vector2.one;
-            prt.offsetMin = Vector2.zero;
-            prt.offsetMax = Vector2.zero;
-
-            _panelGroup = _panel.AddComponent<CanvasGroup>();
-
-            // latar gelap
-            Image bg = _panel.AddComponent<Image>();
-            bg.color = new Color(0f, 0f, 0f, 0.94f);
-            bg.raycastTarget = true;
-
-            // judul
-            Text title = MakeText(_panel.transform, "Title", "ACHIEVEMENTS",
-                                  64, TextAnchor.MiddleCenter, titleFont, new Color(0.93f, 0.88f, 0.78f));
-            RectTransform trt = title.rectTransform;
-            trt.anchorMin = new Vector2(0.5f, 1f);
-            trt.anchorMax = new Vector2(0.5f, 1f);
-            trt.pivot = new Vector2(0.5f, 1f);
-            trt.anchoredPosition = new Vector2(0f, -110f);
-            trt.sizeDelta = new Vector2(1400f, 100f);
-
-            Text sub = MakeText(_panel.transform, "Sub",
-                                "COMPLETED  " + AchievementStore.UnlockedCount + " / " + AchievementStore.TotalAchievements,
-                                28, TextAnchor.MiddleCenter, bodyFont, new Color(0.62f, 0.62f, 0.66f));
-            RectTransform srt = sub.rectTransform;
-            srt.anchorMin = new Vector2(0.5f, 1f);
-            srt.anchorMax = new Vector2(0.5f, 1f);
-            srt.pivot = new Vector2(0.5f, 1f);
-            srt.anchoredPosition = new Vector2(0f, -215f);
-            srt.sizeDelta = new Vector2(1400f, 40f);
-
-            // dua baris achievement
-            BuildRow(_panel.transform, 0, AchievementStore.SaviorName, AchievementStore.SaviorDesc,
-                     AchievementStore.IsUnlocked(AchievementStore.SaviorId), -300f);
-            BuildRow(_panel.transform, 1, AchievementStore.EternalName, AchievementStore.EternalDesc,
-                     AchievementStore.IsUnlocked(AchievementStore.EternalId), -470f);
-
-            // tombol kembali
-            GameObject backGo = new GameObject("BackButton", typeof(RectTransform));
-            backGo.transform.SetParent(_panel.transform, false);
-            RectTransform brt = backGo.GetComponent<RectTransform>();
-            brt.anchorMin = new Vector2(0.5f, 0f);
-            brt.anchorMax = new Vector2(0.5f, 0f);
-            brt.pivot = new Vector2(0.5f, 0f);
-            brt.anchoredPosition = new Vector2(0f, 80f);
-            brt.sizeDelta = new Vector2(420f, 84f);
-
-            Image bimg = backGo.AddComponent<Image>();
-            bimg.color = new Color(0.12f, 0.12f, 0.14f, 0.95f);
-
-            Button bbtn = backGo.AddComponent<Button>();
-            bbtn.targetGraphic = bimg;
-            bbtn.onClick.AddListener(Close);
-
-            Text btxt = MakeText(backGo.transform, "Label", "BACK", 36,
-                                 TextAnchor.MiddleCenter, titleFont, new Color(0.90f, 0.86f, 0.78f));
-            Stretch(btxt.rectTransform);
-
-            _panel.SetActive(false);
+            BuildRow(content, 0, Row1Y);
+            BuildRow(content, 1, Row2Y);
         }
 
-        private void BuildRow(Transform parent, int index, string name, string desc, bool unlocked, float y)
+        /// <summary>
+        /// Satu baris achievement.
+        ///
+        /// Tata letak (dari kiri ke kanan):
+        ///   ikon 104x104  |  nama achievement  |  deskripsi di bawah nama
+        ///
+        /// Nama dan deskripsi diberi kotak sendiri-sendiri dengan pivot berbeda
+        /// (nama bawah-kiri, deskripsi atas-kiri) supaya TIDAK saling menimpa.
+        /// </summary>
+        private void BuildRow(Transform content, int index, float y)
         {
-            GameObject row = new GameObject("Row" + index, typeof(RectTransform));
-            row.transform.SetParent(parent, false);
-            RectTransform rrt = row.GetComponent<RectTransform>();
-            rrt.anchorMin = new Vector2(0.5f, 1f);
-            rrt.anchorMax = new Vector2(0.5f, 1f);
-            rrt.pivot = new Vector2(0.5f, 1f);
-            rrt.anchoredPosition = new Vector2(0f, y);
-            rrt.sizeDelta = new Vector2(1200f, 140f);
+            // --- ikon ---
+            GameObject iconGo = new GameObject("Icon" + index, typeof(RectTransform));
+            iconGo.transform.SetParent(content, false);
 
-            // panel baris
-            Image rowBg = row.AddComponent<Image>();
-            rowBg.color = unlocked ? new Color(0.16f, 0.14f, 0.10f, 0.95f)
-                                   : new Color(0.10f, 0.10f, 0.11f, 0.90f);
-
-            // ikon trofi
-            GameObject iconGo = new GameObject("Icon", typeof(RectTransform));
-            iconGo.transform.SetParent(row.transform, false);
             RectTransform irt = iconGo.GetComponent<RectTransform>();
-            irt.anchorMin = new Vector2(0f, 0.5f);
-            irt.anchorMax = new Vector2(0f, 0.5f);
-            irt.pivot = new Vector2(0f, 0.5f);
-            irt.anchoredPosition = new Vector2(24f, 0f);
-            irt.sizeDelta = new Vector2(96f, 96f);
+            StoryUiStyle.Center(irt, new Vector2(-560f, y + 14f), new Vector2(96f, 96f));
 
             Image iimg = iconGo.AddComponent<Image>();
-            iimg.sprite = unlocked ? trophyGold : trophyLocked;
             iimg.preserveAspect = true;
-            iimg.color = unlocked ? Color.white : new Color(1f, 1f, 1f, 0.45f);
+            iimg.raycastTarget = false;
+            _icons[index] = iimg;
 
-            // nama
-            Text nameText = MakeText(row.transform, "Name",
-                                     unlocked ? name : "???",
-                                     38, TextAnchor.MiddleLeft, titleFont,
-                                     unlocked ? new Color(0.98f, 0.88f, 0.55f) : new Color(0.45f, 0.45f, 0.48f));
+            // --- nama: rata kiri, titik acuan bawah ---
+            Text nameText = StoryUiStyle.MakeText(content, "Name" + index, "",
+                                                  StoryUiStyle.SizeEntryName,
+                                                  StoryUiStyle.Gold, TextAnchor.LowerLeft);
             RectTransform nrt = nameText.rectTransform;
-            nrt.anchorMin = new Vector2(0f, 1f);
-            nrt.anchorMax = new Vector2(1f, 1f);
-            nrt.pivot = new Vector2(0f, 1f);
-            nrt.anchoredPosition = new Vector2(140f, -22f);
-            nrt.sizeDelta = new Vector2(-170f, 48f);
+            nrt.anchorMin = new Vector2(0.5f, 0.5f);
+            nrt.anchorMax = new Vector2(0.5f, 0.5f);
+            nrt.pivot = new Vector2(0f, 0f);            // bawah-kiri
+            nrt.anchoredPosition = new Vector2(-470f, y + 8f);
+            nrt.sizeDelta = new Vector2(1050f, 54f);
+            _nameLabels[index] = nameText;
 
-            // deskripsi
-            Text descText = MakeText(row.transform, "Desc",
-                                     unlocked ? desc : "Not yet achieved. Finish another ending to unlock.",
-                                     24, TextAnchor.UpperLeft, bodyFont,
-                                     unlocked ? new Color(0.82f, 0.82f, 0.85f) : new Color(0.42f, 0.42f, 0.46f));
+            // --- deskripsi: rata kiri, titik acuan atas (di BAWAH nama) ---
+            Text descText = StoryUiStyle.MakeText(content, "Desc" + index, "",
+                                                  StoryUiStyle.SizeEntryDesc,
+                                                  StoryUiStyle.Cream, TextAnchor.UpperLeft);
             RectTransform drt = descText.rectTransform;
-            drt.anchorMin = new Vector2(0f, 1f);
-            drt.anchorMax = new Vector2(1f, 1f);
-            drt.pivot = new Vector2(0f, 1f);
-            drt.anchoredPosition = new Vector2(140f, -74f);
-            drt.sizeDelta = new Vector2(-170f, 56f);
+            drt.anchorMin = new Vector2(0.5f, 0.5f);
+            drt.anchorMax = new Vector2(0.5f, 0.5f);
+            drt.pivot = new Vector2(0f, 1f);            // atas-kiri
+            drt.anchoredPosition = new Vector2(-470f, y - 12f);
+            drt.sizeDelta = new Vector2(1050f, 58f);
+            _descLabels[index] = descText;
         }
 
         // ------------------------------------------------------------------
-        // Utilitas UI
+        // Isi data
         // ------------------------------------------------------------------
 
-        private static Text MakeText(Transform parent, string name, string content, int size,
-                                     TextAnchor anchor, Font font, Color color)
+        private void ApplyRow(int index, string name, string desc, string id)
         {
-            GameObject go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
+            bool unlocked = AchievementStore.IsUnlocked(id);
 
-            Text t = go.AddComponent<Text>();
-            t.text = content;
-            t.fontSize = size;
-            t.alignment = anchor;
-            t.color = color;
-            t.raycastTarget = false;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.verticalOverflow = VerticalWrapMode.Overflow;
-            if (font != null) t.font = font;
-            return t;
+            if (_nameLabels[index] != null)
+            {
+                _nameLabels[index].text = unlocked ? name : "???";
+                _nameLabels[index].color = unlocked ? StoryUiStyle.Gold : StoryUiStyle.LockedGrey;
+            }
+
+            if (_descLabels[index] != null)
+            {
+                _descLabels[index].text = unlocked ? desc : "Finish another ending to unlock this trophy.";
+                _descLabels[index].color = unlocked ? StoryUiStyle.Cream : StoryUiStyle.LockedGrey;
+            }
+
+            if (_icons[index] != null)
+            {
+                _icons[index].sprite = unlocked ? trophyGold : trophyLocked;
+                _icons[index].color = unlocked ? Color.white : new Color(1f, 1f, 1f, 0.40f);
+            }
         }
 
-        private static void Stretch(RectTransform rt)
+        // ------------------------------------------------------------------
+        // Tampil / sembunyi
+        // ------------------------------------------------------------------
+
+        /// <summary>
+        /// Mengizinkan atau melarang ikon trofi tampil. Dipakai bootstrap:
+        /// true hanya saat main menu benar-benar siap dipakai pemain.
+        /// </summary>
+        public void SetIconVisible(bool allowed)
         {
-            rt.anchorMin = Vector2.zero;
-            rt.anchorMax = Vector2.one;
-            rt.offsetMin = Vector2.zero;
-            rt.offsetMax = Vector2.zero;
+            _iconAllowed = allowed;
+            ApplyIconVisibility();
         }
 
-        // ------------------------------------------------------------------
-        // Buka / tutup
-        // ------------------------------------------------------------------
+        private void ApplyIconVisibility()
+        {
+            if (_iconRoot == null) return;
+            bool show = _iconAllowed && AchievementStore.HasAnyEnding;
+            _iconRoot.SetActive(show);
+        }
 
         public void Refresh()
         {
-            bool has = AchievementStore.HasAnyEnding;
-            if (_iconButton != null) _iconButton.SetActive(has);
             if (_counterLabel != null)
                 _counterLabel.text = AchievementStore.UnlockedCount + "/" + AchievementStore.TotalAchievements;
+
+            if (_subLabel != null)
+                _subLabel.text = "COMPLETED  " + AchievementStore.UnlockedCount + " / " +
+                                 AchievementStore.TotalAchievements;
+
+            ApplyRow(0, AchievementStore.SaviorName, AchievementStore.SaviorDesc,
+                     AchievementStore.SaviorId);
+            ApplyRow(1, AchievementStore.EternalName, AchievementStore.EternalDesc,
+                     AchievementStore.EternalId);
+
+            ApplyIconVisibility();
         }
 
         public void Toggle()
@@ -291,22 +239,47 @@ namespace BloodSlasher.Story
             if (_open) Close(); else Open();
         }
 
+        /// <summary>Dipanggil saat popup dibuka (bootstrap menyembunyikan menu).</summary>
+        public System.Action onOpened;
+
+        /// <summary>Dipanggil saat popup ditutup (bootstrap mengembalikan menu).</summary>
+        public System.Action onClosed;
+
         public void Open()
         {
             if (_panel == null) return;
             _open = true;
+            PlayClick();
+            Refresh();
+            if (onOpened != null) onOpened();
+
+            // Latar popup transparan, jadi ikon trofi di pojok akan terlihat
+            // menembus popup. Sembunyikan selama popup terbuka.
+            if (_iconRoot != null) _iconRoot.SetActive(false);
+
             _panel.SetActive(true);
-            StartCoroutine(FadeGroup(_panelGroup, 0f, 1f, 0.25f));
+            StopAllCoroutines();
+            StartCoroutine(FadeGroup(_panelGroup, 0f, 1f, 0.22f));
         }
 
         public void Close()
         {
-            if (_panel == null) return;
+            if (_panel == null || !_open) return;
             _open = false;
-            StartCoroutine(FadeGroup(_panelGroup, 1f, 0f, 0.2f, true));
+            PlayClick();
+            StopAllCoroutines();
+            StartCoroutine(FadeGroup(_panelGroup, 1f, 0f, 0.18f, true));
+            ApplyIconVisibility();     // tampilkan lagi ikon trofi di menu
+            if (onClosed != null) onClosed();
         }
 
-        private IEnumerator FadeGroup(CanvasGroup group, float from, float to, float duration, bool deactivateAfter = false)
+        private void PlayClick()
+        {
+            if (uiSource != null && uiSource.clip != null) uiSource.Play();
+        }
+
+        private IEnumerator FadeGroup(CanvasGroup group, float from, float to, float duration,
+                                     bool deactivateAfter = false)
         {
             if (group == null) yield break;
             group.alpha = from;

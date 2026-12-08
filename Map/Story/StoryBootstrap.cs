@@ -15,22 +15,28 @@ namespace BloodSlasher.Story
     ///    langsung berhenti.
     ///  - Membuat canvas narasi sendiri (ScreenSpaceOverlay, sortingOrder tinggi)
     ///    supaya menutupi semuanya termasuk hujan 3D.
-    ///  - Menambahkan listener ke tombol PLAY. Listener bawaan (MainMenu_UI.PlayGame)
-    ///    diganti di memori saja, jadi file menu tidak tersentuh.
+    ///  - Menambahkan listener ke tombol PLAY, SETTINGS, dan CREDITS. Listener
+    ///    bawaan diganti di memori saja, jadi file menu tidak tersentuh.
+    ///
+    /// Semua teks memakai SATU font: bloodcrow.
     /// </summary>
     public class StoryBootstrap : MonoBehaviour
     {
         private const int NarrationSortingOrder = 200;
-        private const int AchievementSortingOrder = 210;
 
         private GameObject _menuRoot;
         private LoadingScreen _loading;
+        private MainMenu_UI _menuUi;
         private Button _playButton;
+        private Button _settingsButton;
+        private Button _creditsButton;
         private AudioSource _menuMusic;
 
         private StoryNarrationView _view;
         private StoryFlow _flow;
         private AchievementPanel _achievements;
+        private CreditsPanel _credits;
+        private SettingsPopup _settings;
 
         private GameObject _audioRoot;
         private AudioSource _rainSource, _thunderSource, _typeSource, _uiSource, _musicSource;
@@ -70,7 +76,6 @@ namespace BloodSlasher.Story
 
         private void OnSceneLoaded(Scene scene, LoadSceneMode mode)
         {
-            // Scene baru sudah dimuat: rakit ulang UI untuk scene tersebut.
             StartCoroutine(RebuildForScene());
         }
 
@@ -81,16 +86,32 @@ namespace BloodSlasher.Story
             _menuRoot = GameObject.Find("Menu");
             if (_menuRoot == null) yield break;   // bukan scene menu
 
-            // Bersihkan canvas lama (dari scene sebelumnya) supaya tidak menumpuk.
+            // Bersihkan objek lama (dari scene sebelumnya) supaya tidak menumpuk.
+            // Destroy() baru berlaku di akhir frame, jadi tunggu satu frame sebelum
+            // membuat yang baru — kalau tidak, akan ada dua panel sekaligus.
             DestroyChildrenByName("StoryCanvas");
             DestroyChildrenByName("AchievementCanvas");
+            DestroyChildrenByName("CreditsCanvas");
+            DestroyChildrenByName("SettingsCanvas");
+            DestroyChildrenByName("AchievementSystem");
+            DestroyChildrenByName("CreditsSystem");
+            DestroyChildrenByName("SettingsSystem");
+            yield return null;
 
             _loading = _menuRoot.GetComponent<LoadingScreen>();
+            _menuUi = _menuRoot.GetComponentInChildren<MainMenu_UI>(true);
             _menuMusic = FindMenuMusic();
 
             BuildNarrationUI();
             BuildAchievements();
-            yield return HookPlayWhenReady();
+            BuildCredits();
+            BuildSettings();
+
+            // Selama loading screen masih berjalan, trofi TIDAK boleh terlihat.
+            // Ikon baru diizinkan setelah menu benar-benar siap (HookButtonsWhenReady).
+            if (_achievements != null) _achievements.SetIconVisible(false);
+
+            yield return HookButtonsWhenReady();
         }
 
         private void DestroyChildrenByName(string name)
@@ -136,7 +157,7 @@ namespace BloodSlasher.Story
 
         private void BuildNarrationUI()
         {
-            GameObject canvasGo = new GameObject("StoryCanvas");
+            GameObject canvasGo = new GameObject("StoryCanvas", typeof(RectTransform));
             canvasGo.transform.SetParent(transform, false);
 
             Canvas canvas = canvasGo.AddComponent<Canvas>();
@@ -158,46 +179,43 @@ namespace BloodSlasher.Story
             // --- layar hitam (fade) ---
             GameObject fadeGo = new GameObject("Fade", typeof(RectTransform));
             fadeGo.transform.SetParent(canvasGo.transform, false);
-            RectTransform frt = fadeGo.GetComponent<RectTransform>();
-            frt.anchorMin = Vector2.zero;
-            frt.anchorMax = Vector2.one;
-            frt.offsetMin = Vector2.zero;
-            frt.offsetMax = Vector2.zero;
+            StoryUiStyle.Stretch(fadeGo.GetComponent<RectTransform>());
 
             Image fade = fadeGo.AddComponent<Image>();
             fade.color = new Color(0f, 0f, 0f, 1f);
             fade.raycastTarget = false;
 
-            // --- label-label ---
-            Font titleFont = LoadFont();
-            Font bodyFont = LoadBodyFont();
+            // ------------------------------------------------------------------
+            // Tata letak teks narasi.
+            //
+            // Jarak antar blok dibuat longgar supaya tidak terlihat penuh:
+            //   chapter  -> y = 310
+            //   title    -> y = 225  (bawah judul ~175)
+            //   speaker  -> y = 130
+            //   body     -> puncak ~105 (jadi ada ~70 px ruang dari judul)
+            // ------------------------------------------------------------------
 
-            Text chapter = MakeLabel(canvasGo.transform, "Chapter", "", 34, titleFont,
-                                     new Color(0.78f, 0.22f, 0.20f), TextAnchor.MiddleCenter);
-            SetRect(chapter.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Vector2(0f, 268f), new Vector2(1400f, 50f));
+            Text chapter = StoryUiStyle.MakeText(canvasGo.transform, "Chapter", "",
+                                                 34, StoryUiStyle.Red, TextAnchor.MiddleCenter);
+            StoryUiStyle.Center(chapter.rectTransform, new Vector2(0f, 310f), new Vector2(1400f, 50f));
 
-            Text title = MakeLabel(canvasGo.transform, "Title", "", 68, titleFont,
-                                   new Color(0.95f, 0.91f, 0.82f), TextAnchor.MiddleCenter);
-            SetRect(title.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Vector2(0f, 196f), new Vector2(1600f, 100f));
+            Text title = StoryUiStyle.MakeText(canvasGo.transform, "Title", "",
+                                               68, StoryUiStyle.Cream, TextAnchor.MiddleCenter);
+            StoryUiStyle.Center(title.rectTransform, new Vector2(0f, 225f), new Vector2(1600f, 100f));
 
-            Text speaker = MakeLabel(canvasGo.transform, "Speaker", "", 40, titleFont,
-                                     new Color(0.90f, 0.72f, 0.30f), TextAnchor.MiddleCenter);
-            SetRect(speaker.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Vector2(0f, 104f), new Vector2(1300f, 50f));
+            Text speaker = StoryUiStyle.MakeText(canvasGo.transform, "Speaker", "",
+                                                 40, StoryUiStyle.Gold, TextAnchor.MiddleCenter);
+            StoryUiStyle.Center(speaker.rectTransform, new Vector2(0f, 130f), new Vector2(1300f, 50f));
 
-            // Teks narasi dibuat lebih besar (44) dan lebih lebar supaya enak dibaca.
-            Text body = MakeLabel(canvasGo.transform, "Body", "", 44, bodyFont,
-                                  new Color(0.90f, 0.91f, 0.94f), TextAnchor.UpperCenter);
-            body.lineSpacing = 1.32f;
-            SetRect(body.rectTransform, new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-                    new Vector2(0f, -40f), new Vector2(1420f, 400f));
+            Text body = StoryUiStyle.MakeText(canvasGo.transform, "Body", "",
+                                              44, StoryUiStyle.Cream, TextAnchor.UpperCenter);
+            body.lineSpacing = 1.38f;
+            StoryUiStyle.Center(body.rectTransform, new Vector2(0f, -110f), new Vector2(1420f, 430f));
 
-            Text hint = MakeLabel(canvasGo.transform, "Hint", "", 26, bodyFont,
-                                  new Color(0.62f, 0.63f, 0.68f), TextAnchor.MiddleCenter);
-            SetRect(hint.rectTransform, new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-                    new Vector2(0f, 70f), new Vector2(1200f, 36f));
+            Text hint = StoryUiStyle.MakeText(canvasGo.transform, "Hint", "",
+                                              26, StoryUiStyle.CreamDim, TextAnchor.MiddleCenter);
+            StoryUiStyle.Place(hint.rectTransform, new Vector2(0.5f, 0f),
+                               new Vector2(0f, 70f), new Vector2(1200f, 36f));
 
             // --- komponen ---
             _view = GetComponent<StoryNarrationView>();
@@ -214,10 +232,10 @@ namespace BloodSlasher.Story
             {
                 _audioRoot = new GameObject("StoryAudio");
                 DontDestroyOnLoad(_audioRoot);
-                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Story/rain_loop", true, 0.55f);
-                _thunderSource = MakeAudio(_audioRoot, "ThunderAudio", "Story/thunder", false, 0.8f);
-                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.5f);
-                _uiSource = MakeAudio(_audioRoot, "UiAudio", "Story/ui_click", false, 0.6f);
+                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Story/rain_loop", true, 0.50f);
+                _thunderSource = MakeAudio(_audioRoot, "ThunderAudio", "Story/thunder", false, 0.80f);
+                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.95f);
+                _uiSource = MakeAudio(_audioRoot, "UiAudio", "Story/ui_click", false, 0.60f);
                 _musicSource = MakeAudio(_audioRoot, "EndingMusic", "Story/ending_hope", false, 0.45f);
             }
 
@@ -234,22 +252,70 @@ namespace BloodSlasher.Story
             _flow.view = _view;
         }
 
+        // ------------------------------------------------------------------
+        // Popup-popup
+        // ------------------------------------------------------------------
+
         private void BuildAchievements()
         {
             GameObject go = new GameObject("AchievementSystem");
             go.transform.SetParent(transform, false);
             _achievements = go.AddComponent<AchievementPanel>();
-            _achievements.titleFont = LoadFont();
-            _achievements.bodyFont = LoadBodyFont();
+            _achievements.uiSource = _uiSource;
+
+            // Ikon trofi bisa diklik langsung, jadi popup-nya juga harus
+            // menyembunyikan panel menu dan mengembalikannya saat ditutup.
+            _achievements.onOpened = HideMenuPanels;
+            _achievements.onClosed = () =>
+            {
+                if (_menuUi != null) _menuUi.ShowMainMenu();
+            };
+        }
+
+        private void BuildCredits()
+        {
+            GameObject go = new GameObject("CreditsSystem");
+            go.transform.SetParent(transform, false);
+            _credits = go.AddComponent<CreditsPanel>();
+            _credits.uiSource = _uiSource;
+
+            // Teks credit dibaca langsung dari panel CreditsMenu milik scene,
+            // supaya perubahan daftar nama di scene otomatis ikut terpakai.
+            if (_menuUi != null && _menuUi.creditsPanel != null)
+                _credits.creditsSource = _menuUi.creditsPanel;
+
+            _credits.onClosed = () =>
+            {
+                if (_menuUi != null) _menuUi.ShowMainMenu();
+            };
+        }
+
+        private void BuildSettings()
+        {
+            GameObject go = new GameObject("SettingsSystem");
+            go.transform.SetParent(transform, false);
+            _settings = go.AddComponent<SettingsPopup>();
+            _settings.uiSource = _uiSource;
+
+            // Overlay gelap milik scene dipakai untuk mengatur brightness, sama
+            // seperti SettingsMenu asli.
+            Transform black = _menuRoot.transform.Find("Black");
+            if (black != null)
+                _settings.brightnessOverlay = black.GetComponent<Image>();
+
+            _settings.onClosed = () =>
+            {
+                if (_menuUi != null) _menuUi.ShowMainMenu();
+            };
         }
 
         // ------------------------------------------------------------------
-        // Hook tombol PLAY
+        // Hook tombol menu
         // ------------------------------------------------------------------
 
-        private IEnumerator HookPlayWhenReady()
+        private IEnumerator HookButtonsWhenReady()
         {
-            // Tunggu loading screen selesai supaya tombol PLAY sudah aktif.
+            // Tunggu loading screen selesai supaya tombol menu sudah aktif.
             float guard = 0f;
             while (_loading != null && !_loading.IsFinished && guard < 30f)
             {
@@ -257,12 +323,17 @@ namespace BloodSlasher.Story
                 yield return null;
             }
 
-            // Cari tombol PLAY di dalam MainMenu.
             Transform mainMenu = _menuRoot.transform.Find("MainMenu");
             if (mainMenu != null)
             {
                 Transform play = mainMenu.Find("Play");
                 if (play != null) _playButton = play.GetComponent<Button>();
+
+                Transform settings = mainMenu.Find("Settings");
+                if (settings != null) _settingsButton = settings.GetComponent<Button>();
+
+                Transform credits = mainMenu.Find("Credits");
+                if (credits != null) _creditsButton = credits.GetComponent<Button>();
             }
 
             if (_playButton != null)
@@ -273,8 +344,38 @@ namespace BloodSlasher.Story
                 _playButton.onClick.AddListener(OnPlayPressed);
             }
 
-            if (_achievements != null) _achievements.Refresh();
+            if (_settingsButton != null)
+            {
+                _settingsButton.onClick = new Button.ButtonClickedEvent();
+                _settingsButton.onClick.AddListener(OnSettingsPressed);
+            }
+
+            if (_creditsButton != null)
+            {
+                _creditsButton.onClick = new Button.ButtonClickedEvent();
+                _creditsButton.onClick.AddListener(OnCreditsPressed);
+            }
+
+            // Menu sudah benar-benar siap: baru sekarang trofi boleh tampil.
+            if (_achievements != null)
+            {
+                _achievements.Refresh();
+                _achievements.SetIconVisible(true);
+            }
+
             _ready = true;
+        }
+
+        /// <summary>
+        /// Menyembunyikan seluruh panel menu bawaan supaya popup baru tampil
+        /// bersih. Panel asli tidak diubah, hanya di-hide saat popup dibuka.
+        /// </summary>
+        private void HideMenuPanels()
+        {
+            if (_menuUi == null) return;
+            if (_menuUi.mainMenuPanel != null) _menuUi.mainMenuPanel.SetActive(false);
+            if (_menuUi.settingsPanel != null) _menuUi.settingsPanel.SetActive(false);
+            if (_menuUi.creditsPanel != null) _menuUi.creditsPanel.SetActive(false);
         }
 
         private void OnPlayPressed()
@@ -285,6 +386,9 @@ namespace BloodSlasher.Story
             // Musik menu dimatikan: selama cerita hanya hujan + guntur.
             if (_menuMusic != null) _menuMusic.mute = true;
 
+            // Trofi TIDAK boleh menempel di layar saat cerita berjalan.
+            if (_achievements != null) _achievements.SetIconVisible(false);
+
             // Menu utama disembunyikan (bukan canvas-nya) supaya panel menu
             // tidak terlihat di belakang narasi, tapi sistem tetap hidup.
             if (_menuRoot != null)
@@ -293,7 +397,6 @@ namespace BloodSlasher.Story
                 if (mainMenu != null) mainMenu.gameObject.SetActive(false);
             }
 
-            // Sembunyikan menu supaya tidak ada tombol yang ikut terlihat.
             if (_view != null)
             {
                 _view.PlayUiClick();
@@ -316,6 +419,20 @@ namespace BloodSlasher.Story
             _flow.StartStory();
         }
 
+        private void OnSettingsPressed()
+        {
+            if (!_ready) return;
+            HideMenuPanels();
+            if (_settings != null) _settings.Open();
+        }
+
+        private void OnCreditsPressed()
+        {
+            if (!_ready) return;
+            HideMenuPanels();
+            if (_credits != null) _credits.Open();
+        }
+
         // ------------------------------------------------------------------
         // Utilitas
         // ------------------------------------------------------------------
@@ -336,47 +453,6 @@ namespace BloodSlasher.Story
                 Debug.LogWarning("[Story] Audio tidak ditemukan di Resources: " + resourcePath);
 
             return src;
-        }
-
-        private static Font LoadFont()
-        {
-            Font f = Resources.Load<Font>("Story/bloodcrow");
-            if (f != null) return f;
-            return LoadBodyFont();
-        }
-
-        private static Font LoadBodyFont()
-        {
-            try { return Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf"); }
-            catch { return null; }
-        }
-
-        private static Text MakeLabel(Transform parent, string name, string content, int size,
-                                      Font font, Color color, TextAnchor anchor)
-        {
-            GameObject go = new GameObject(name, typeof(RectTransform));
-            go.transform.SetParent(parent, false);
-
-            Text t = go.AddComponent<Text>();
-            t.text = content;
-            t.fontSize = size;
-            t.font = font;
-            t.color = color;
-            t.alignment = anchor;
-            t.raycastTarget = false;
-            t.horizontalOverflow = HorizontalWrapMode.Wrap;
-            t.verticalOverflow = VerticalWrapMode.Overflow;
-            return t;
-        }
-
-        private static void SetRect(RectTransform rt, Vector2 anchorMin, Vector2 anchorMax,
-                                    Vector2 position, Vector2 size)
-        {
-            rt.anchorMin = anchorMin;
-            rt.anchorMax = anchorMax;
-            rt.pivot = new Vector2(0.5f, 0.5f);
-            rt.anchoredPosition = position;
-            rt.sizeDelta = size;
         }
     }
 }
