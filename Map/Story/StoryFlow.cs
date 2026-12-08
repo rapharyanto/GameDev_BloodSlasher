@@ -34,6 +34,12 @@ namespace BloodSlasher.Story
         public bool skipToMission = false;
         [Range(1, 3)] public int startMission = 1;
 
+        [Header("Integrasi gameplay")]
+        [Tooltip("Setelah paragraf pembuka MISSION I selesai, serahkan kontrol ke gameplay: " +
+                 "POV pindah ke Main Camera yang mengikuti hero, lalu alur narasi berhenti. " +
+                 "Matikan kalau mau menjalankan narasi Mission 1 -> 2 -> 3 -> ending penuh.")]
+        public bool handoffAfterMission1 = true;
+
         private bool _typingDone;
         private bool _storyRunning;
         private bool _skipTypingRequested;
@@ -119,6 +125,14 @@ namespace BloodSlasher.Story
                 yield return PlayChapter(StoryText.Mission1Chapter, StoryText.Mission1Title,
                                          null, new[] { StoryText.Mission1Intro }, 0.55f);
 
+                // Di sini narasi berhenti dan gameplay mengambil alih:
+                // POV pindah dari kamera prolog ke Main Camera yang mengikuti hero.
+                if (handoffAfterMission1)
+                {
+                    yield return HandoffToGameplay();
+                    yield break;
+                }
+
                 yield return PlayDialogue(StoryText.Mission1Speaker, StoryText.Mission1Reward);
             }
 
@@ -167,6 +181,27 @@ namespace BloodSlasher.Story
         private IEnumerator PlayDialogue(string speaker, string line)
         {
             yield return ShowAndWait(null, null, speaker, line);
+        }
+
+        /// <summary>
+        /// Serahkan kendali dari narasi ke gameplay: nyalakan hero, Main Camera,
+        /// spawner, dan HUD; matikan kamera sinematik + canvas menu; lalu buka
+        /// layar hitam. Setelah ini alur narasi berhenti (yield break di pemanggil)
+        /// dan pemain memegang kontrol penuh.
+        /// </summary>
+        private IEnumerator HandoffToGameplay()
+        {
+            Mission1Handoff handoff = FindAnyObjectByType<Mission1Handoff>(FindObjectsInactive.Include);
+            if (handoff == null) handoff = gameObject.AddComponent<Mission1Handoff>();
+
+            // Klik yang dipakai untuk menutup narasi terakhir jangan sampai
+            // terbaca sebagai input gameplay (mis. langsung menebas).
+            ClearAdvance();
+
+            yield return handoff.Run(view);
+
+            _storyRunning = false;
+            ClearAdvance();
         }
 
         /// <summary>
