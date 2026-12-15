@@ -1,0 +1,1103 @@
+using System.Collections.Generic;
+using UnityEngine;
+
+namespace BloodSlasher.Mission
+{
+    public enum NpcKind { Blacksmith, Chief, Villager }
+
+    /// <summary>
+    /// Membangun aktor 3D dari primitif: blacksmith, kepala desa, warga,
+    /// batu altar, dan item (Runic Flintstone, Blood Charm, Healing Brew).
+    ///
+    /// Catatan: paket karakter dari Asset Store (peasant, blacksmith, chief,
+    /// monster mutan) belum di-import ke project ini, jadi NPC dibuat sebagai
+    /// stand-in low-poly dari primitif. Semua warnanya sudah disamakan dengan
+    /// referensi gambar supaya tetap terbaca sebagai karakter yang dimaksud.
+    /// </summary>
+    /// <summary>
+    /// Pose "menunduk ketakutan" untuk NPC (blacksmith sebelum diselamatkan).
+    /// Tidak butuh Animator: badan dimiringkan ke depan, direndahkan, dan
+    /// tangannya diangkat menutupi kepala. Di-transisi halus saat berdiri.
+    /// </summary>
+    public class FearPose : MonoBehaviour
+    {
+        public bool crouching = true;
+        public float crouchTilt = 26f;      // derajat miring ke depan
+        public float crouchDrop = 0.42f;    // turun (meter)
+        public float speed = 5f;
+
+        private float _blend;               // 0 = tegak, 1 = menunduk
+        private Transform[] _arms;
+        private Quaternion[] _armRest;
+        private Vector3 _baseLocal;
+        private Quaternion _baseRot;
+
+        private void Start()
+        {
+            _baseLocal = transform.localPosition;
+            _baseRot = transform.localRotation;
+
+            // lengan: rotasi tambahan supaya terlihat menutup kepala
+            var anim = GetComponentInChildren<Animator>();
+            if (anim != null && anim.isHuman)
+            {
+                Transform l = anim.GetBoneTransform(HumanBodyBones.LeftUpperArm);
+                Transform r = anim.GetBoneTransform(HumanBodyBones.RightUpperArm);
+                if (l != null && r != null)
+                {
+                    _arms = new[] { l, r };
+                    _armRest = new[] { l.localRotation, r.localRotation };
+                }
+            }
+        }
+
+        private void Update()
+        {
+            float target = crouching ? 1f : 0f;
+            _blend = Mathf.MoveTowards(_blend, target, Time.unscaledDeltaTime * speed);
+
+            transform.localRotation = _baseRot * Quaternion.Euler(crouchTilt * _blend, 0f, 0f);
+            transform.localPosition = _baseLocal + Vector3.down * (crouchDrop * _blend);
+
+            if (_arms != null)
+            {
+                // lengan diangkat ke depan-atas (menutup kepala)
+                Quaternion lTarget = _armRest[0] * Quaternion.Euler(-95f * _blend, 0f, 28f * _blend);
+                Quaternion rTarget = _armRest[1] * Quaternion.Euler(-95f * _blend, 0f, -28f * _blend);
+                _arms[0].localRotation = Quaternion.Slerp(_arms[0].localRotation, lTarget, Time.unscaledDeltaTime * 8f);
+                _arms[1].localRotation = Quaternion.Slerp(_arms[1].localRotation, rTarget, Time.unscaledDeltaTime * 8f);
+            }
+        }
+    }
+
+    public static class MissionActorFactory
+    {
+        private static readonly Dictionary<string, Material> MatCache = new Dictionary<string, Material>();
+
+        // ------------------------------------------------------------------
+        // Material
+        // ------------------------------------------------------------------
+
+        public static Material Mat(Color color, bool emissive = false, float emission = 1.2f, float smooth = 0.15f)
+        {
+            string key = color.r.ToString("F3") + "_" + color.g.ToString("F3") + "_" +
+                         color.b.ToString("F3") + "_" + (emissive ? "e" + emission.ToString("F2") : "n");
+            Material m;
+            if (MatCache.TryGetValue(key, out m) && m != null) return m;
+
+            Shader sh = Shader.Find("Universal Render Pipeline/Lit");
+            if (sh == null) sh = Shader.Find("Standard");
+            m = new Material(sh);
+            m.name = "MissionMat_" + key;
+
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", color);
+            if (m.HasProperty("_Color")) m.SetColor("_Color", color);
+            if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", smooth);
+            if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+
+            if (emissive)
+            {
+                m.EnableKeyword("_EMISSION");
+                if (m.HasProperty("_EmissionColor")) m.SetColor("_EmissionColor", color * emission);
+            }
+
+            MatCache[key] = m;
+            return m;
+        }
+
+        private static GameObject Part(PrimitiveType type, Transform parent, string name,
+                                       Vector3 localPos, Vector3 localScale, Quaternion localRot,
+                                       Material mat)
+        {
+            GameObject go = GameObject.CreatePrimitive(type);
+            go.name = name;
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+            go.transform.localRotation = localRot;
+            go.transform.localScale = localScale;
+
+            Collider c = go.GetComponent<Collider>();
+            if (c != null)
+            {
+                if (Application.isPlaying) Object.Destroy(c);
+                else Object.DestroyImmediate(c);
+            }
+
+            Renderer r = go.GetComponent<Renderer>();
+            if (r != null && mat != null)
+            {
+                r.sharedMaterial = mat;
+
+                // NPC primitif tidak perlu membayang: mematikan shadow casting
+                // menghapus belasan draw call di shadow pass (scene ini padat).
+                r.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+                r.receiveShadows = false;
+            }
+
+            return go;
+        }
+
+        // ==================================================================
+        // NPC
+        // ==================================================================
+
+        public static GameObject BuildNpc(NpcKind kind, int variant = 0, Transform parent = null)
+        {
+            GameObject root = new GameObject(kind + (variant > 0 ? "_" + variant : string.Empty));
+            if (parent != null) root.transform.SetParent(parent, false);
+
+            Color skin = new Color(0.78f, 0.60f, 0.45f);
+            Color tunic, accent;
+            Color beard = new Color(0.20f, 0.16f, 0.14f);
+            bool hasBeard = false;
+            bool hasHat = false;
+
+            if (kind == NpcKind.Blacksmith)
+            {
+                tunic = new Color(0.30f, 0.19f, 0.12f);        // kulit gelap
+                accent = new Color(0.42f, 0.28f, 0.16f);       // celemek
+                beard = new Color(0.15f, 0.11f, 0.09f);
+                hasBeard = true;
+            }
+            else if (kind == NpcKind.Chief)
+            {
+                tunic = new Color(0.16f, 0.18f, 0.27f);        // jubah biru tua
+                accent = new Color(0.79f, 0.64f, 0.24f);       // trim emas
+                beard = new Color(0.82f, 0.80f, 0.76f);
+                hasBeard = true;
+                hasHat = true;
+            }
+            else
+            {
+                Color[] pal =
+                {
+                    new Color(0.24f, 0.34f, 0.52f),
+                    new Color(0.46f, 0.32f, 0.19f),
+                    new Color(0.30f, 0.40f, 0.22f),
+                    new Color(0.66f, 0.56f, 0.28f)
+                };
+                tunic = pal[Mathf.Abs(variant) % pal.Length];
+                accent = new Color(0.55f, 0.42f, 0.26f);
+            }
+
+            Material matTunic = Mat(tunic);
+            Material matAccent = Mat(accent);
+            Material matSkin = Mat(skin);
+            Material matBeard = Mat(beard);
+            Material matDark = Mat(new Color(0.10f, 0.09f, 0.09f));
+
+            float height = kind == NpcKind.Villager ? 0.92f : 1f;
+            float width = kind == NpcKind.Blacksmith ? 1.16f : 1f;
+
+            // badan
+            Part(PrimitiveType.Capsule, root.transform, "Torso",
+                 new Vector3(0f, 1.02f * height, 0f),
+                 new Vector3(0.34f * width, 0.40f * height, 0.30f * width),
+                 Quaternion.identity, matTunic);
+
+            // pinggang / ikat
+            Part(PrimitiveType.Cylinder, root.transform, "Belt",
+                 new Vector3(0f, 0.74f * height, 0f),
+                 new Vector3(0.30f * width, 0.045f, 0.28f * width),
+                 Quaternion.identity, matDark);
+
+            // kepala
+            Part(PrimitiveType.Sphere, root.transform, "Head",
+                 new Vector3(0f, 1.54f * height, 0f),
+                 new Vector3(0.22f, 0.24f, 0.22f),
+                 Quaternion.identity, matSkin);
+
+            // leher
+            Part(PrimitiveType.Cylinder, root.transform, "Neck",
+                 new Vector3(0f, 1.36f * height, 0f),
+                 new Vector3(0.10f, 0.055f, 0.10f),
+                 Quaternion.identity, matSkin);
+
+            if (hasBeard)
+            {
+                Part(PrimitiveType.Cube, root.transform, "Beard",
+                     new Vector3(0f, 1.40f * height, 0.10f * height),
+                     new Vector3(0.19f, 0.16f * (kind == NpcKind.Chief ? 2.1f : 1.2f), 0.10f),
+                     Quaternion.identity, matBeard);
+            }
+
+            if (hasHat)
+            {
+                // helm kepala desa + tanduk
+                Part(PrimitiveType.Cylinder, root.transform, "Helm",
+                     new Vector3(0f, 1.68f * height, 0f),
+                     new Vector3(0.25f, 0.05f, 0.25f),
+                     Quaternion.identity, Mat(new Color(0.35f, 0.35f, 0.40f), false, 1f, 0.6f));
+                Part(PrimitiveType.Cylinder, root.transform, "HelmTop",
+                     new Vector3(0f, 1.76f * height, 0f),
+                     new Vector3(0.16f, 0.05f, 0.16f),
+                     Quaternion.identity, Mat(new Color(0.42f, 0.42f, 0.46f), false, 1f, 0.6f));
+                Part(PrimitiveType.Cube, root.transform, "HornL",
+                     new Vector3(-0.20f, 1.72f * height, 0f),
+                     new Vector3(0.12f, 0.05f, 0.05f),
+                     Quaternion.Euler(0f, 0f, 22f), Mat(new Color(0.80f, 0.76f, 0.66f)));
+                Part(PrimitiveType.Cube, root.transform, "HornR",
+                     new Vector3(0.20f, 1.72f * height, 0f),
+                     new Vector3(0.12f, 0.05f, 0.05f),
+                     Quaternion.Euler(0f, 0f, -22f), Mat(new Color(0.80f, 0.76f, 0.66f)));
+            }
+
+            if (kind == NpcKind.Blacksmith)
+            {
+                // celemek kulit
+                Part(PrimitiveType.Cube, root.transform, "Apron",
+                     new Vector3(0f, 0.92f, 0.17f),
+                     new Vector3(0.44f, 0.62f, 0.04f),
+                     Quaternion.identity, matAccent);
+                // ikat kepala
+                Part(PrimitiveType.Cylinder, root.transform, "Band",
+                     new Vector3(0f, 1.62f, 0f),
+                     new Vector3(0.235f, 0.022f, 0.235f),
+                     Quaternion.identity, Mat(new Color(0.55f, 0.16f, 0.14f)));
+            }
+
+            if (kind == NpcKind.Chief)
+            {
+                // jubah menjuntai
+                Part(PrimitiveType.Cylinder, root.transform, "Robe",
+                     new Vector3(0f, 0.42f, 0f),
+                     new Vector3(0.42f, 0.42f, 0.40f),
+                     Quaternion.identity, matTunic);
+                Part(PrimitiveType.Cylinder, root.transform, "RobeTrim",
+                     new Vector3(0f, 0.06f, 0f),
+                     new Vector3(0.44f, 0.05f, 0.42f),
+                     Quaternion.identity, matAccent);
+                // tongkat
+                Part(PrimitiveType.Cylinder, root.transform, "Staff",
+                     new Vector3(0.40f, 0.95f, 0.06f),
+                     new Vector3(0.035f, 0.95f, 0.035f),
+                     Quaternion.identity, Mat(new Color(0.28f, 0.20f, 0.13f)));
+                Part(PrimitiveType.Sphere, root.transform, "StaffTop",
+                     new Vector3(0.40f, 1.93f, 0.06f),
+                     new Vector3(0.10f, 0.10f, 0.10f),
+                     Quaternion.identity, Mat(new Color(0.85f, 0.25f, 0.20f), true, 1.6f));
+            }
+
+            if (kind == NpcKind.Blacksmith)
+            {
+                // palu di pinggang
+                Part(PrimitiveType.Cylinder, root.transform, "HammerHandle",
+                     new Vector3(0.34f, 0.72f, 0.02f),
+                     new Vector3(0.03f, 0.26f, 0.03f),
+                     Quaternion.Euler(0f, 0f, 12f), Mat(new Color(0.35f, 0.24f, 0.15f)));
+                Part(PrimitiveType.Cube, root.transform, "HammerHead",
+                     new Vector3(0.38f, 0.98f, 0.02f),
+                     new Vector3(0.16f, 0.10f, 0.10f),
+                     Quaternion.Euler(0f, 0f, 12f), Mat(new Color(0.30f, 0.31f, 0.34f), false, 1f, 0.7f));
+            }
+
+            // lengan
+            Quaternion armRot = Quaternion.Euler(0f, 0f, 10f);
+            Part(PrimitiveType.Capsule, root.transform, "ArmL",
+                 new Vector3(-0.26f * width, 1.06f * height, 0f),
+                 new Vector3(0.09f, 0.28f * height, 0.09f), armRot, matTunic);
+            Part(PrimitiveType.Capsule, root.transform, "ArmR",
+                 new Vector3(0.26f * width, 1.06f * height, 0f),
+                 new Vector3(0.09f, 0.28f * height, 0.09f), Quaternion.Euler(0f, 0f, -10f), matTunic);
+
+            // tangan
+            Part(PrimitiveType.Sphere, root.transform, "HandL",
+                 new Vector3(-0.33f * width, 0.80f * height, 0.02f),
+                 new Vector3(0.09f, 0.09f, 0.09f), Quaternion.identity, matSkin);
+            Part(PrimitiveType.Sphere, root.transform, "HandR",
+                 new Vector3(0.33f * width, 0.80f * height, 0.02f),
+                 new Vector3(0.09f, 0.09f, 0.09f), Quaternion.identity, matSkin);
+
+            // kaki
+            Part(PrimitiveType.Capsule, root.transform, "LegL",
+                 new Vector3(-0.11f, 0.34f * height, 0f),
+                 new Vector3(0.10f, 0.34f * height, 0.10f), Quaternion.identity, matDark);
+            Part(PrimitiveType.Capsule, root.transform, "LegR",
+                 new Vector3(0.11f, 0.34f * height, 0f),
+                 new Vector3(0.10f, 0.34f * height, 0.10f), Quaternion.identity, matDark);
+
+            NpcActor actor = root.AddComponent<NpcActor>();
+            actor.torso = root.transform.Find("Torso");
+            actor.head = root.transform.Find("Head");
+            actor.root = root.transform;
+
+            // warga punya perilaku "lari panik"; NPC lain cukup diam & menoleh
+            if (kind == NpcKind.Villager) root.AddComponent<VillagerRunner>();
+
+            return root;
+        }
+
+        // ==================================================================
+        // Blacksmith dari prefab Polytope (aset milik user)
+        // ==================================================================
+
+        /// <summary>
+        /// Menyalin template blacksmith (instance prefab PT_Lowpoly_Armors)
+        /// lalu membuang semua set armor kecuali satu, supaya karakternya
+        /// bersih (prefab master berisi 6 set yang saling menumpuk).
+        /// </summary>
+        /// <summary>Varian tampilan untuk model armor Polytope yang sama.</summary>
+        public enum NpcLook
+        {
+            Blacksmith, // rompi merah, tanpa topeng/armor baja
+            Chief       // baju coklat polos, tanpa topeng/armor baja, tanpa rompi merah
+        }
+
+        public static GameObject BuildBlacksmith(GameObject template, Transform parent, Vector3 worldPos,
+                                                 string armorSetPrefix = "PT_Male_Armor_01_A")
+        {
+            return BuildNpcFromPrefab(template, NpcLook.Blacksmith, parent, worldPos);
+        }
+
+        /// <summary>
+        /// Blacksmith / kepala desa dari prefab armor Polytope: buang semua set
+        /// baja + topeng, sisakan baju (rompi) dengan warna per varian.
+        /// </summary>
+        public static GameObject BuildNpcFromPrefab(GameObject template, NpcLook look, Transform parent,
+                                                    Vector3 worldPos)
+        {
+            if (template == null) return null;
+
+            GameObject go = Object.Instantiate(template, parent);
+            go.name = look == NpcLook.Blacksmith ? "Blacksmith" : "VillageChief";
+            go.SetActive(true);
+            go.transform.position = worldPos;
+
+            // Bagian yang TIDAK dipakai: semua set baja, topeng/helm, cape,
+            // gauntlet, dan kepala/hair/beard cadangan (prefab berisi banyak tumpukan).
+            Transform[] children = go.GetComponentsInChildren<Transform>(true);
+            for (int i = 0; i < children.Length; i++)
+            {
+                Transform c = children[i];
+                if (c == null || c == go.transform) continue;
+                string n = c.name;
+
+                bool drop = false;
+                if (n.Contains("_helmet")) drop = true;                       // topeng/helm baja
+                if (n.StartsWith("PT_Male_Armor_01_A")) drop = true;          // set baja A
+                if (n.StartsWith("PT_Male_Armor_05_C")) drop = true;          // set baja C
+                if (n.Contains("_cape")) drop = true;                         // cape
+                if (n.Contains("_gauntlets")) drop = true;                    // sarung tangan baja
+                if (n == "PT_Male_Armor_head_10") drop = true;                // kepala bermasker
+                if (n == "PT_Male_Armor_hair_20") drop = true;
+                if (n == "PT_Male_Armor_beard_20") drop = true;
+
+                if (drop) c.gameObject.SetActive(false);
+            }
+
+            // Warna baju: hitam → merah (blacksmith), coklat (chief).
+            Color clothA = look == NpcLook.Blacksmith
+                ? new Color(0.62f, 0.09f, 0.08f)     // rompi merah
+                : new Color(0.42f, 0.27f, 0.15f);    // baju coklat polos
+            Color clothB = look == NpcLook.Blacksmith
+                ? new Color(0.78f, 0.13f, 0.11f)
+                : new Color(0.50f, 0.33f, 0.19f);
+
+            foreach (Renderer r in go.GetComponentsInChildren<Renderer>(true))
+            {
+                if (r == null || !r.gameObject.activeInHierarchy) continue;
+                Material src = r.sharedMaterial;
+                if (src == null) continue;
+                Material m = new Material(src);
+                if (m.HasProperty("_CLOTH1COLOR")) m.SetColor("_CLOTH1COLOR", clothA);
+                if (m.HasProperty("_CLOTH2COLOR")) m.SetColor("_CLOTH2COLOR", clothB);
+                if (m.HasProperty("_CLOTH3COLOR")) m.SetColor("_CLOTH3COLOR", clothA);
+                if (m.HasProperty("_LEATHER1COLOR")) m.SetColor("_LEATHER1COLOR", new Color(0.30f, 0.18f, 0.10f));
+                r.sharedMaterial = m;
+            }
+
+            // skala tinggi badan ~1.95 m
+            float h = MeasureHeight(go);
+            if (h > 0.1f) go.transform.localScale *= 1.95f / h;
+
+            NpcActor actor = go.GetComponent<NpcActor>();
+            if (actor == null) actor = go.AddComponent<NpcActor>();
+            actor.root = go.transform;
+
+            return go;
+        }
+
+        /// <summary>Warga dari prefab peasant (4 model).</summary>
+        public static GameObject BuildVillagerPrefab(GameObject prefab, Transform parent, Vector3 worldPos,
+                                                     Quaternion rotation)
+        {
+            if (prefab == null) return null;
+
+            GameObject go = Object.Instantiate(prefab, parent);
+            go.name = "Villager";
+            go.SetActive(true);
+            go.transform.position = worldPos;
+            go.transform.rotation = rotation;
+
+            float h = MeasureHeight(go);
+            if (h > 0.1f && h < 3.2f)
+            {
+                float f = 1.78f / h;
+                if (f > 0.5f && f < 2f) go.transform.localScale *= f;
+            }
+
+            NpcActor actor = go.GetComponent<NpcActor>();
+            if (actor == null) actor = go.AddComponent<NpcActor>();
+            actor.root = go.transform;
+
+            if (go.GetComponent<VillagerRunner>() == null) go.AddComponent<VillagerRunner>();
+
+            return go;
+        }
+
+        /// <summary>Tinggi renderer gabungan (meter) untuk normalisasi skala.</summary>
+        public static float MeasureHeight(GameObject go)
+        {
+            Renderer[] rs = go.GetComponentsInChildren<Renderer>(true);
+            bool first = true;
+            Bounds b = new Bounds(go.transform.position, Vector3.zero);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                if (rs[i] == null || !rs[i].gameObject.activeInHierarchy) continue;
+                if (first) { b = rs[i].bounds; first = false; }
+                else b.Encapsulate(rs[i].bounds);
+            }
+            return first ? 0f : b.size.y;
+        }
+
+        // ==================================================================
+        // Runic Flintstone dari prefab batu LowlyPoly + api buatan sendiri
+        // ==================================================================
+
+        public static GameObject BuildFlintstoneFromStone(GameObject stoneTemplate, Transform parent,
+                                                          Vector3 localPos, float scale = 0.85f)
+        {
+            if (stoneTemplate == null) return null;
+
+            GameObject root = new GameObject("RunicFlintstone");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localPos;
+
+            GameObject stone = Object.Instantiate(stoneTemplate, root.transform);
+            stone.name = "Stone";
+            stone.SetActive(true);
+            stone.transform.localPosition = Vector3.zero;
+            stone.transform.localRotation = Quaternion.Euler(0f, 24f, 0f);
+
+            // mesh Stone_07 tidak berada di pivot (center offset ~2.6 m),
+            // jadi digeser supaya benar-benar berputar di tempatnya.
+            Renderer[] rs = stone.GetComponentsInChildren<Renderer>(true);
+            if (rs.Length > 0 && rs[0] != null)
+            {
+                Vector3 c = rs[0].bounds.center - stone.transform.position;
+                stone.transform.localPosition -= c / Mathf.Max(0.001f, stone.transform.lossyScale.x);
+            }
+
+            Collider col = stone.GetComponent<Collider>();
+            if (col != null)
+            {
+                if (Application.isPlaying) Object.Destroy(col);
+                else Object.DestroyImmediate(col);
+            }
+
+            stone.transform.localScale *= scale;
+
+            // efek api + cahaya hangat
+            MakeFire(root.transform, Vector3.zero, 0.30f, 30f);
+
+            GameObject glowGo = new GameObject("Glow");
+            glowGo.transform.SetParent(root.transform, false);
+            Light glow = glowGo.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.52f, 0.18f);
+            glow.intensity = 2.2f;
+            glow.range = 5f;
+            glow.shadows = LightShadows.None;
+            glowGo.AddComponent<LightFlicker>();
+
+            root.AddComponent<ItemSpin>();
+            return root;
+        }
+
+        public static GameObject BuildFlintstone(Transform parent, Vector3 localPos)
+        {
+            GameObject root = new GameObject("RunicFlintstone");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localPos;
+
+            Material rock = Mat(new Color(0.34f, 0.34f, 0.37f), false, 1f, 0.25f);
+
+            // bongkahan batu: dua bola tidak beraturan
+            GameObject a = Part(PrimitiveType.Sphere, root.transform, "RockA",
+                                Vector3.zero, new Vector3(0.24f, 0.19f, 0.22f),
+                                Quaternion.Euler(12f, 24f, 8f), rock);
+            a.transform.localScale = new Vector3(0.24f, 0.19f, 0.22f);
+
+            Part(PrimitiveType.Sphere, root.transform, "RockB",
+                 new Vector3(0.06f, 0.02f, -0.04f), new Vector3(0.16f, 0.14f, 0.15f),
+                 Quaternion.Euler(-20f, 60f, 15f), Mat(new Color(0.28f, 0.28f, 0.31f)));
+
+            MakeFire(root.transform, Vector3.zero, 0.34f, 34f);
+
+            Light glow = new GameObject("Glow").AddComponent<Light>();
+            glow.transform.SetParent(root.transform, false);
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.52f, 0.18f);
+            glow.intensity = 2.4f;
+            glow.range = 5f;
+            glow.shadows = LightShadows.None;
+            glow.gameObject.AddComponent<LightFlicker>();
+
+            root.AddComponent<ItemSpin>();
+            return root;
+        }
+
+        public static GameObject BuildCharmFromPrefab(GameObject prefab, Transform parent, Vector3 localPos)
+        {
+            if (prefab != null)
+            {
+                GameObject go = BuildItemFromPrefab(prefab, "AncestralBloodCharm", parent, localPos, 0.42f,
+                                                   new Color(1f, 0.22f, 0.24f), 1.6f);
+                if (go != null) return go;
+            }
+
+            return BuildBloodCharm(parent, localPos);
+        }
+
+        public static GameObject BuildBloodCharm(Transform parent, Vector3 localPos)
+        {
+            GameObject root = new GameObject("AncestralBloodCharm");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localPos;
+
+            Material cord = Mat(new Color(0.14f, 0.10f, 0.09f));
+            Part(PrimitiveType.Cylinder, root.transform, "CordL",
+                 new Vector3(-0.10f, 0.22f, 0f), new Vector3(0.012f, 0.14f, 0.012f),
+                 Quaternion.Euler(0f, 0f, -26f), cord);
+            Part(PrimitiveType.Cylinder, root.transform, "CordR",
+                 new Vector3(0.10f, 0.22f, 0f), new Vector3(0.012f, 0.14f, 0.012f),
+                 Quaternion.Euler(0f, 0f, 26f), cord);
+
+            Material bone = Mat(new Color(0.86f, 0.82f, 0.72f));
+            Part(PrimitiveType.Sphere, root.transform, "Bead1",
+                 new Vector3(-0.05f, 0.36f, 0f), new Vector3(0.05f, 0.05f, 0.05f), Quaternion.identity, bone);
+            Part(PrimitiveType.Sphere, root.transform, "Bead2",
+                 new Vector3(0.05f, 0.36f, 0f), new Vector3(0.05f, 0.05f, 0.05f), Quaternion.identity, bone);
+
+            Material gold = Mat(new Color(0.79f, 0.64f, 0.24f), false, 1f, 0.75f);
+            Part(PrimitiveType.Cylinder, root.transform, "Rim",
+                 new Vector3(0f, 0.10f, 0f), new Vector3(0.20f, 0.012f, 0.20f),
+                 Quaternion.identity, gold);
+
+            Material blood = Mat(new Color(0.62f, 0.06f, 0.10f), true, 1.1f, 0.85f);
+            Part(PrimitiveType.Sphere, root.transform, "Gem",
+                 new Vector3(0f, 0.06f, 0f), new Vector3(0.17f, 0.21f, 0.10f), Quaternion.identity, blood);
+            Part(PrimitiveType.Sphere, root.transform, "Drip",
+                 new Vector3(0f, -0.14f, 0f), new Vector3(0.09f, 0.16f, 0.08f), Quaternion.identity, blood);
+
+            Light glow = new GameObject("Glow").AddComponent<Light>();
+            glow.transform.SetParent(root.transform, false);
+            glow.type = LightType.Point;
+            glow.color = new Color(1f, 0.20f, 0.22f);
+            glow.intensity = 1.8f;
+            glow.range = 4.5f;
+            glow.shadows = LightShadows.None;
+            glow.gameObject.AddComponent<LightFlicker>();
+
+            root.AddComponent<ItemSpin>();
+            return root;
+        }
+
+        public static GameObject BuildPotion(Transform parent, Vector3 localPos)
+        {
+            return BuildPotionFromPrefab(null, parent, localPos);
+        }
+
+        /// <summary>
+        /// Item dari prefab (botol ramuan / charm): instan, skala normal,
+        /// glow sesuai warna, berputar & melayang.
+        /// </summary>
+        public static GameObject BuildItemFromPrefab(GameObject prefab, string name, Transform parent,
+                                                     Vector3 localPos, float scale, Color glowColor,
+                                                     float highlight)
+        {
+            if (prefab == null) return null;
+
+            GameObject root = new GameObject(name);
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localPos;
+
+            GameObject model = Object.Instantiate(prefab, root.transform);
+            model.name = "Model";
+            model.SetActive(true);
+            model.transform.localPosition = Vector3.zero;
+            model.transform.localRotation = Quaternion.identity;
+
+            // pusatkan mesh (prefab botol kadang tidak di pivot 0)
+            Renderer[] rs = model.GetComponentsInChildren<Renderer>(true);
+            if (rs.Length > 0 && rs[0] != null)
+            {
+                Bounds b = rs[0].bounds;
+                for (int i = 1; i < rs.Length; i++) if (rs[i] != null) b.Encapsulate(rs[i].bounds);
+                Vector3 off = b.center - model.transform.position;
+                model.transform.localPosition -= off;
+            }
+
+            float h = MeasureHeight(model);
+            float f = (h > 0.05f && h < 6f) ? (scale / h) : 1f;
+            model.transform.localScale *= Mathf.Clamp(f, 0.05f, 20f);
+
+            // buang collider bawaan supaya tidak menabrak pemain
+            foreach (Collider c in model.GetComponentsInChildren<Collider>(true))
+            {
+                if (c == null) continue;
+                if (Application.isPlaying) Object.Destroy(c); else Object.DestroyImmediate(c);
+            }
+
+            if (highlight > 0f) MakeFire(root.transform, new Vector3(0f, 0.05f, 0f), 0.16f, 18f);
+
+            GameObject glowGo = new GameObject("Glow");
+            glowGo.transform.SetParent(root.transform, false);
+            Light glow = glowGo.AddComponent<Light>();
+            glow.type = LightType.Point;
+            glow.color = glowColor;
+            glow.intensity = highlight;
+            glow.range = 3.4f;
+            glow.shadows = LightShadows.None;
+            glowGo.AddComponent<LightFlicker>();
+
+            root.AddComponent<ItemSpin>();
+            return root;
+        }
+
+        public static GameObject BuildPotionFromPrefab(GameObject prefab, Transform parent, Vector3 localPos)
+        {
+            if (prefab != null)
+            {
+                GameObject go = BuildItemFromPrefab(prefab, "HealingPotion", parent, localPos, 0.55f,
+                                                   new Color(0.35f, 1f, 0.5f), 1.1f);
+                if (go != null) return go;
+            }
+
+            return BuildPotionPrimitive(parent, localPos);
+        }
+
+        private static GameObject BuildPotionPrimitive(Transform parent, Vector3 localPos)
+        {
+            GameObject root = new GameObject("HealingBrew");
+            root.transform.SetParent(parent, false);
+            root.transform.localPosition = localPos;
+
+            Material glass = Mat(new Color(0.70f, 0.84f, 0.80f), true, 0.35f, 0.95f);
+            Material liquid = Mat(new Color(0.22f, 0.78f, 0.38f), true, 1.6f, 0.9f);
+            Material cork = Mat(new Color(0.45f, 0.30f, 0.18f));
+
+            Part(PrimitiveType.Cylinder, root.transform, "Body",
+                 new Vector3(0f, 0.14f, 0f), new Vector3(0.13f, 0.14f, 0.13f), Quaternion.identity, glass);
+            Part(PrimitiveType.Sphere, root.transform, "Shoulder",
+                 new Vector3(0f, 0.28f, 0f), new Vector3(0.13f, 0.09f, 0.13f), Quaternion.identity, glass);
+            Part(PrimitiveType.Cylinder, root.transform, "Neck",
+                 new Vector3(0f, 0.36f, 0f), new Vector3(0.055f, 0.06f, 0.055f), Quaternion.identity, glass);
+            Part(PrimitiveType.Cylinder, root.transform, "Liquid",
+                 new Vector3(0f, 0.11f, 0f), new Vector3(0.115f, 0.10f, 0.115f), Quaternion.identity, liquid);
+            Part(PrimitiveType.Cylinder, root.transform, "Cork",
+                 new Vector3(0f, 0.43f, 0f), new Vector3(0.06f, 0.035f, 0.06f), Quaternion.identity, cork);
+
+            Light glow = new GameObject("Glow").AddComponent<Light>();
+            glow.transform.SetParent(root.transform, false);
+            glow.type = LightType.Point;
+            glow.color = new Color(0.45f, 1f, 0.55f);
+            glow.intensity = 1.2f;
+            glow.range = 3.5f;
+            glow.shadows = LightShadows.None;
+
+            root.AddComponent<ItemSpin>();
+            return root;
+        }
+
+        // ==================================================================
+        // Api (partikel) untuk batu & altar
+        // ==================================================================
+
+        public static ParticleSystem MakeFire(Transform parent, Vector3 localPos, float radius, float rate)
+        {
+            GameObject go = new GameObject("FireVFX");
+            go.transform.SetParent(parent, false);
+            go.transform.localPosition = localPos;
+
+            ParticleSystem ps = go.AddComponent<ParticleSystem>();
+            ps.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            ParticleSystem.MainModule main = ps.main;
+            main.duration = 2f;
+            main.loop = true;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(0.35f, 0.75f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.12f, 0.40f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.045f, 0.14f);
+            main.startRotation = new ParticleSystem.MinMaxCurve(0f, 6.28f);
+            main.startColor = new Color(1f, 0.78f, 0.35f, 0.95f);
+            // Local: nyala mengikuti batu/obyeknya. World membuat api tertinggal
+            // di tempat lama sehingga terlihat seperti karakternya yang terbakar.
+            main.simulationSpace = ParticleSystemSimulationSpace.Local;
+            main.gravityModifier = -0.05f;
+            main.maxParticles = 120;
+
+            ParticleSystem.EmissionModule em = ps.emission;
+            em.rateOverTime = rate;
+
+            ParticleSystem.ShapeModule shape = ps.shape;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = radius;
+            shape.radiusThickness = 1f;
+
+            ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;
+            col.enabled = true;
+            Gradient g = new Gradient();
+            g.SetKeys(
+                new GradientColorKey[]
+                {
+                    new GradientColorKey(new Color(1f, 0.94f, 0.66f), 0f),
+                    new GradientColorKey(new Color(1f, 0.52f, 0.13f), 0.45f),
+                    new GradientColorKey(new Color(0.45f, 0.10f, 0.03f), 1f)
+                },
+                new GradientAlphaKey[]
+                {
+                    new GradientAlphaKey(0f, 0f),
+                    new GradientAlphaKey(0.95f, 0.15f),
+                    new GradientAlphaKey(0.55f, 0.6f),
+                    new GradientAlphaKey(0f, 1f)
+                });
+            col.color = g;
+
+            ParticleSystem.SizeOverLifetimeModule size = ps.sizeOverLifetime;
+            size.enabled = true;
+            AnimationCurve curve = new AnimationCurve(
+                new Keyframe(0f, 0.45f), new Keyframe(0.4f, 1f), new Keyframe(1f, 0.15f));
+            size.size = new ParticleSystem.MinMaxCurve(1f, curve);
+
+            ParticleSystemRenderer pr = go.GetComponent<ParticleSystemRenderer>();
+            Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
+            if (sh == null) sh = Shader.Find("Sprites/Default");
+            Material m = new Material(sh);
+            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
+            pr.sharedMaterial = m;
+            pr.renderMode = ParticleSystemRenderMode.Billboard;
+
+            ps.Play();
+            return ps;
+        }
+
+        // ==================================================================
+        // Batu altar (lingkaran batu berdiri)
+        // ==================================================================
+
+        public static GameObject BuildAltar(Transform parent, Vector3 worldPos, float radius = 7f)
+        {
+            GameObject root = new GameObject("CursedAltar");
+            root.transform.SetParent(parent, false);
+            root.transform.position = worldPos;
+
+            Material stone = Mat(new Color(0.26f, 0.26f, 0.29f), false, 1f, 0.12f);
+            Material rune = Mat(new Color(0.55f, 0.10f, 0.10f), true, 1.4f);
+
+            // lingkaran 8 batu berdiri
+            for (int i = 0; i < 8; i++)
+            {
+                float ang = i * Mathf.PI * 2f / 8f;
+                Vector3 p = new Vector3(Mathf.Cos(ang) * radius, 0f, Mathf.Sin(ang) * radius);
+                float h = 1.5f + (i % 3) * 0.35f;
+
+                GameObject stoneGo = Part(PrimitiveType.Cube, root.transform, "StandingStone" + i,
+                                          p + Vector3.up * (h * 0.5f),
+                                          new Vector3(0.8f, h, 0.45f),
+                                          Quaternion.Euler(0f, -ang * Mathf.Rad2Deg, 4f * ((i % 2 == 0) ? 1 : -1)),
+                                          stone);
+
+                // ukiran merah menyala di sisi dalam
+                Part(PrimitiveType.Cube, stoneGo.transform, "Rune",
+                     new Vector3(0f, 0.1f, -0.52f), new Vector3(0.28f, 0.5f, 0.03f),
+                     Quaternion.identity, rune);
+            }
+
+            // altar tengah
+            Part(PrimitiveType.Cylinder, root.transform, "Slab",
+                 new Vector3(0f, 0.18f, 0f), new Vector3(2.4f, 0.18f, 2.4f), Quaternion.identity, stone);
+            Part(PrimitiveType.Cylinder, root.transform, "SlabTop",
+                 new Vector3(0f, 0.40f, 0f), new Vector3(1.5f, 0.10f, 1.5f), Quaternion.identity,
+                 Mat(new Color(0.32f, 0.30f, 0.33f)));
+
+            // empat brazier api
+            for (int i = 0; i < 4; i++)
+            {
+                float ang = i * Mathf.PI * 0.5f + Mathf.PI * 0.25f;
+                Vector3 p = new Vector3(Mathf.Cos(ang) * 3.2f, 0f, Mathf.Sin(ang) * 3.2f);
+                Part(PrimitiveType.Cylinder, root.transform, "Brazier" + i,
+                     p + Vector3.up * 0.55f, new Vector3(0.38f, 0.55f, 0.38f), Quaternion.identity, stone);
+                MakeFire(root.transform, p + Vector3.up * 1.15f, 0.30f, 26f);
+
+                Light l = new GameObject("BrazierLight" + i).AddComponent<Light>();
+                l.transform.SetParent(root.transform, false);
+                l.transform.localPosition = p + Vector3.up * 1.5f;
+                l.type = LightType.Point;
+                l.color = new Color(1f, 0.55f, 0.20f);
+                l.intensity = 3.2f;
+                l.range = 9f;
+                l.shadows = LightShadows.None;
+                l.gameObject.AddComponent<LightFlicker>();
+            }
+
+            return root;
+        }
+    }
+
+    // ======================================================================
+    // Perilaku aktor
+    // ======================================================================
+
+    /// <summary>Napas/anggukan halus untuk NPC, plus bisa menoleh ke pemain.</summary>
+    public class NpcActor : MonoBehaviour
+    {
+        public Transform root;
+        public Transform torso;
+        public Transform head;
+
+        [Header("Saat bicara")]
+        public bool speaking;
+        public Transform lookTarget;
+
+        private Vector3 _torsoBase;
+        private Quaternion _rootBase;
+        private float _t;
+        private float _nodPhase;
+
+        private void Start()
+        {
+            if (root == null) root = transform;
+            if (torso == null) torso = transform.Find("Torso");
+            if (head == null) head = transform.Find("Head");
+
+            _torsoBase = torso != null ? torso.localPosition : Vector3.zero;
+            _rootBase = root.localRotation;
+            _nodPhase = Random.Range(0f, 10f);
+        }
+
+        public void FacePoint(Vector3 point)
+        {
+            Vector3 dir = point - root.position;
+            dir.y = 0f;
+            if (dir.sqrMagnitude < 0.001f) return;
+            root.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+            _rootBase = root.localRotation;
+        }
+
+        private void Update()
+        {
+            float dt = Time.deltaTime;
+            _t += dt;
+
+            if (torso != null)
+            {
+                float bob = Mathf.Sin(_t * (speaking ? 3.4f : 1.7f)) * (speaking ? 0.022f : 0.010f);
+                torso.localPosition = _torsoBase + new Vector3(0f, bob, 0f);
+            }
+
+            if (head != null)
+            {
+                float nod = speaking ? Mathf.Sin(_t * 5.2f + _nodPhase) * 5f : Mathf.Sin(_t * 1.1f) * 1.5f;
+                head.localRotation = Quaternion.Euler(nod, 0f, 0f);
+            }
+
+            if (lookTarget != null)
+            {
+                Vector3 dir = lookTarget.position - root.position;
+                dir.y = 0f;
+                if (dir.sqrMagnitude > 0.01f)
+                {
+                    Quaternion want = Quaternion.LookRotation(dir.normalized, Vector3.up);
+                    root.rotation = Quaternion.Slerp(root.rotation, want, dt * 4f);
+                }
+            }
+        }
+    }
+
+    /// <summary>Warga yang berlari panik menjauh dari monster terdekat. Tidak pernah mati.</summary>
+    public class VillagerRunner : MonoBehaviour
+    {
+        public float speed = 3.4f;
+        public float panicRadius = 26f;
+        public float areaRadius = 20f;
+        public Vector3 areaCenter;
+
+        [Tooltip("Monster yang dikejar (opsional). Diisi director supaya warga menjauh dari monster.")]
+        public Transform threat;
+
+        private Vector3 _dir;
+        private float _retargetAt;
+        private float _bob;
+        private Transform _torso;
+        private Quaternion _baseRot;
+
+        public bool panic = true;
+
+        private void Start()
+        {
+            _torso = transform.Find("Torso");
+            _baseRot = transform.rotation;
+            PickDirection();
+        }
+
+        private void PickDirection()
+        {
+            if (threat != null)
+            {
+                Vector3 awayFromThreat = transform.position - threat.position;
+                awayFromThreat.y = 0f;
+                if (awayFromThreat.sqrMagnitude < 0.01f) awayFromThreat = Random.insideUnitSphere;
+                awayFromThreat = awayFromThreat.normalized;
+
+                _dir = Quaternion.Euler(0f, Random.Range(-32f, 32f), 0f) * awayFromThreat;
+                _retargetAt = Time.time + Random.Range(0.45f, 1.0f);
+                return;
+            }
+
+            // menjauh dari pusat area + arah acak, supaya tidak menabrak dinding
+            // terus-menerus tapi tetap di dalam area.
+            Vector3 away = transform.position - areaCenter;
+            away.y = 0f;
+            if (away.sqrMagnitude < 0.01f) away = Random.insideUnitSphere;
+            away = away.normalized;
+
+            Vector3 jitter = Quaternion.Euler(0f, Random.Range(-55f, 55f), 0f) * away;
+            _dir = Vector3.Slerp(away, jitter, 0.75f).normalized;
+
+            _retargetAt = Time.time + Random.Range(1.1f, 2.6f);
+        }
+
+        private float _threatCheckAt;
+
+        /// <summary>Cari monster terdekat (kalau ada). Aman kalau tag belum terdaftar.</summary>
+        private void RefreshThreat()
+        {
+            if (Time.time < _threatCheckAt) return;
+            _threatCheckAt = Time.time + 0.7f;
+
+            System.Collections.Generic.List<Transform> monsters = MissionDirector.EnemyTransforms;
+
+            Transform best = null;
+            float bestDist = 30f * 30f;
+
+            for (int i = 0; i < monsters.Count; i++)
+            {
+                if (monsters[i] == null) continue;
+                var hp = monsters[i].GetComponent<EPCombat.Health>();
+                if (hp != null && hp.IsDead) continue;
+                float d = (monsters[i].position - transform.position).sqrMagnitude;
+                if (d < bestDist) { bestDist = d; best = monsters[i]; }
+            }
+
+            threat = best;
+        }
+
+        private void Update()
+        {
+            if (!panic)
+            {
+                if (_torso != null)
+                {
+                    _bob += Time.deltaTime;
+                    _torso.localPosition = new Vector3(0f, 1.02f + Mathf.Sin(_bob * 1.6f) * 0.008f, 0f);
+                }
+                return;
+            }
+
+            if (Time.time >= _retargetAt) PickDirection();
+            RefreshThreat();
+
+            Vector3 pos = transform.position;
+            Vector3 next = pos + _dir * speed * Time.deltaTime;
+
+            // jangan keluar area
+            Vector3 flat = next - areaCenter;
+            flat.y = 0f;
+            if (flat.magnitude > areaRadius)
+            {
+                _dir = -flat.normalized;
+                next = pos + _dir * speed * Time.deltaTime;
+            }
+
+            // dinding: raycast pendek ke depan
+            if (Physics.Raycast(pos + Vector3.up * 0.9f, _dir, 1.2f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                PickDirection();
+                _dir = -_dir;
+                next = pos + _dir * speed * Time.deltaTime;
+            }
+
+            // tempel ke tanah
+            RaycastHit hit;
+            if (Physics.Raycast(next + Vector3.up * 3f, Vector3.down, out hit, 12f, ~0, QueryTriggerInteraction.Ignore))
+            {
+                next.y = hit.point.y;
+            }
+            else
+            {
+                next.y = pos.y;
+            }
+
+            transform.position = next;
+
+            if (_dir.sqrMagnitude > 0.01f)
+                transform.rotation = Quaternion.Slerp(transform.rotation,
+                    Quaternion.LookRotation(_dir, Vector3.up), Time.deltaTime * 6f);
+
+            // langkah: badan naik-turun
+            if (_torso != null)
+            {
+                _bob += Time.deltaTime * 9f;
+                _torso.localPosition = new Vector3(0f, 1.02f + Mathf.Abs(Mathf.Sin(_bob)) * 0.06f, 0f);
+                _torso.localRotation = Quaternion.Euler(8f, 0f, Mathf.Sin(_bob * 0.5f) * 4f);
+            }
+        }
+    }
+
+    /// <summary>Item melayang & berputar pelan.</summary>
+    public class ItemSpin : MonoBehaviour
+    {
+        public float degreesPerSecond = 55f;
+        public float bobAmplitude = 0.06f;
+        public float bobSpeed = 1.7f;
+
+        private Vector3 _base;
+        private float _t;
+
+        private void Start() { _base = transform.localPosition; }
+
+        private void Update()
+        {
+            _t += Time.deltaTime;
+            transform.localRotation = Quaternion.Euler(0f, _t * degreesPerSecond, 0f);
+            transform.localPosition = _base + new Vector3(0f, Mathf.Sin(_t * bobSpeed) * bobAmplitude, 0f);
+        }
+    }
+
+    /// <summary>Api berkedip untuk sumber cahaya item/brazier.</summary>
+    public class LightFlicker : MonoBehaviour
+    {
+        public float baseIntensity = -1f;
+        public float amount = 0.35f;
+        public float speed = 9f;
+
+        private Light _light;
+        private float _t;
+
+        private void Start()
+        {
+            _light = GetComponent<Light>();
+            if (_light != null && baseIntensity < 0f) baseIntensity = _light.intensity;
+            _t = Random.Range(0f, 10f);
+        }
+
+        private void Update()
+        {
+            if (_light == null) return;
+            _t += Time.deltaTime * speed;
+            float n = Mathf.PerlinNoise(_t, baseIntensity) - 0.5f;
+            _light.intensity = Mathf.Max(0f, baseIntensity * (1f + n * amount * 2f));
+        }
+    }
+}

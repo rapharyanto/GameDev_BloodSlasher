@@ -71,6 +71,7 @@ public class MID_Player : MonoBehaviour
 
         _rb = GetComponent<Rigidbody>();
         _animator = GetComponent<Animator>();
+        if (_animator == null) _animator = GetComponentInChildren<Animator>();
 
         if (cameraTransform == null && Camera.main != null)
         {

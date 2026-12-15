@@ -1,0 +1,1649 @@
+using System.Collections;
+using System.Collections.Generic;
+using UnityEngine;
+using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
+using BloodSlasher.Story;
+using BloodSlasher.Weather;
+using EPCombat;
+
+namespace BloodSlasher.Mission
+{
+    /// <summary>
+    /// Mengatur seluruh gameplay di dalam scene Viking Village:
+    ///   MISSION 1 -> MISSION 2 -> MISSION 3 -> ENDING.
+    ///
+    /// Cerita bab (prologue, judul misi, ending text) tetap dijalankan StoryFlow;
+    /// director ini mengambil alih di antara bab-bab itu: memunculkan pemain,
+    /// kamera orang ketiga, monster, NPC, dialog, item, dan menentukan ending.
+    /// </summary>
+    public class MissionDirector : MonoBehaviour
+    {
+        public static MissionDirector Instance { get; private set; }
+
+        /// <summary>Daftar monster hidup (dipakai warga untuk tahu harus lari ke mana).</summary>
+        public static readonly System.Collections.Generic.List<Transform> EnemyTransforms =
+            new System.Collections.Generic.List<Transform>();
+
+        // ------------------------------------------------------------------
+        // Referensi UI / kamera
+        // ------------------------------------------------------------------
+
+        private MissionHud _hud;
+        private MissionInventoryUI _inventory;
+        private MissionDialogueUI _dialogue;
+        private MissionPauseMenu _pause;
+        private MissionCameraRig _rig;
+        private CanvasGroup _fade;
+
+        // ------------------------------------------------------------------
+        // Referensi dunia
+        // ------------------------------------------------------------------
+
+        private GameObject _player;
+        private GameObject _enemyTemplate;
+        private MID_Player _midPlayer;
+        private PlayerInput _playerInput;
+        private Health _playerHealth;
+        private HeroDeath _heroDeath;
+        private Rigidbody _playerRb;
+
+        private readonly List<GameObject> _spawned = new List<GameObject>();
+        private readonly List<Health> _enemyHealths = new List<Health>();
+
+        private GameObject _marker;
+        private bool _showDistance;
+        private int _lastMetres = -1;
+
+        // template prefab yang dipasang di scene (bukan Resources)
+        public GameObject _blacksmithTemplate;
+        public GameObject _stoneTemplate;
+        public GameObject[] villagerTemplates;   // 4 prefab peasant (Mission_Asset)
+        public GameObject bottleTemplate;        // botol ramuan healing
+        public GameObject charmTemplate;         // botol Ancestral Blood Charm
+        public GameObject _updaterPrefab;
+        private GameObject _hudCanvas;
+
+        private bool _gameplayActive;
+        private bool _endingPhase;
+        private bool _lastAllowPause;
+
+        [Tooltip("Kalau true, kursor dikunci saat bermain (mouse look klasik). " +
+                 "Kalau false (default), kursor tetap bebas supaya tombol pause bisa diklik.")]
+        public bool lockCursorDuringPlay = false;
+
+        private int _aliveEnemies;
+        private bool _playerDead;
+        private bool _built;
+
+        public StoryEnding Ending { get; private set; }
+
+        /// <summary>Tahap terakhir yang dijalankan (untuk debug / cek cepat).</summary>
+        public string debugStage = "idle";
+
+        /// <summary>Rata-rata FPS 1 detik terakhir (debug performa).</summary>
+        public float fpsAverage;
+
+        private float _fpsAccum;
+        private int _fpsFrames;
+
+        // ------------------------------------------------------------------
+        // Posisi dunia (sudah diukur di scene Viking Village)
+        // ------------------------------------------------------------------
+
+        // Pemain mulai DI LUAR gerbang barat desa (sesuai alur peta):
+        // masuk lewat gerbang, baru bertemu musuh di depan rumah blacksmith.
+        private static readonly Vector3 SpawnPoint = new Vector3(-47.2f, 5.4f, -46f);
+        // begitu pemain melewati garis gerbang ini, misi 1 baru muncul
+        private const float GateInnerZ = -37.5f;
+        private static readonly Vector3 BlacksmithHouse = new Vector3(-26f, 5.4f, -27f);
+        private static readonly Vector3 BlacksmithFront = new Vector3(-26f, 5.4f, -19.5f);
+        private static readonly Vector3 DocksCenter = new Vector3(-34f, 3.4f, 33f);
+        private static readonly Vector3 AltarCenter = new Vector3(0f, 5.4f, -34f);
+
+        private const int Mission1Enemies = 4;
+        private const int Mission2Enemies = 9;
+        private const int VillagerCount = 12;
+
+        // ------------------------------------------------------------------
+        // Audio
+        // ------------------------------------------------------------------
+
+        private AudioSource _uiSfx;
+        private AudioSource _audioRoot;
+
+        private AudioClip _knock, _help, _crowd, _chime, _sting, _tick, _bossVoice;
+
+        private void Awake()
+        {
+            Instance = this;
+        }
+
+        private void OnDestroy()
+        {
+            if (Instance == this) Instance = null;
+        }
+
+        // ==================================================================
+        // Build
+        // ==================================================================
+
+        public void Build()
+        {
+            if (_built) return;
+            _built = true;
+
+            // Semua UI misi dikumpulkan di satu child supaya bisa dibuang utuh
+            // saat kembali ke main menu (tanpa menumpuk komponen).
+            GameObject uiRoot = new GameObject("MissionUI");
+            uiRoot.transform.SetParent(transform, false);
+            _uiRoot = uiRoot;
+
+            _hud = uiRoot.AddComponent<MissionHud>();
+            _hud.Build();
+
+            _inventory = uiRoot.AddComponent<MissionInventoryUI>();
+            _inventory.Build();
+
+            _dialogue = uiRoot.AddComponent<MissionDialogueUI>();
+            _dialogue.Build();
+
+            _pause = uiRoot.AddComponent<MissionPauseMenu>();
+            _pause.Build();
+            _pause.onBackToMainMenu = BackToMainMenu;
+            _pause.onPauseChanged = OnPauseChanged;
+            _pause.allowToggle = false;
+
+            BuildAudio();
+            BuildFadeCanvas();
+        }
+
+        private GameObject _uiRoot;
+
+        private void BuildAudio()
+        {
+            GameObject go = new GameObject("MissionAudio");
+            go.transform.SetParent(transform, false);
+            _audioRoot = go.AddComponent<AudioSource>();
+            _audioRoot.playOnAwake = false;
+            _audioRoot.spatialBlend = 0f;
+
+            _uiSfx = go.AddComponent<AudioSource>();
+            _uiSfx.playOnAwake = false;
+            _uiSfx.spatialBlend = 0f;
+            _uiSfx.volume = 0.85f;
+
+            _knock = Resources.Load<AudioClip>("Mission/knock_door");
+            _help = Resources.Load<AudioClip>("Mission/help_call_male");     // suara laki-laki, sekali
+            if (_help == null) _help = Resources.Load<AudioClip>("Mission/help_call");
+            _crowd = Resources.Load<AudioClip>("Mission/crowd_scream");
+            _chime = Resources.Load<AudioClip>("Mission/item_chime");
+            _sting = Resources.Load<AudioClip>("Mission/popup_sting");
+            _tick = Resources.Load<AudioClip>("Mission/quest_tick");
+            _bossVoice = Resources.Load<AudioClip>("Mission/boss_voice");
+
+            if (_knock == null) Debug.LogWarning("[Mission] knock_door tidak ditemukan di Resources/Mission");
+            if (_help == null) Debug.LogWarning("[Mission] help_call tidak ditemukan di Resources/Mission");
+        }
+
+        /// <summary>Layar hitam milik gameplay (di bawah narasi cerita).</summary>
+        private void BuildFadeCanvas()
+        {
+            Canvas old = null;
+            Canvas[] canvases = GetComponentsInChildren<Canvas>(true);
+            for (int i = 0; i < canvases.Length; i++)
+                if (canvases[i].name == "MissionFadeCanvas") old = canvases[i];
+            if (old != null) Destroy(old.gameObject);
+
+            Canvas canvas = StoryUiStyle.CreateCanvas("MissionFadeCanvas", transform, 140);
+            GameObject img = new GameObject("Fade", typeof(RectTransform));
+            img.transform.SetParent(canvas.transform, false);
+            StoryUiStyle.Stretch(img.GetComponent<RectTransform>());
+
+            UnityEngine.UI.Image image = img.AddComponent<UnityEngine.UI.Image>();
+            image.color = new Color(0f, 0f, 0f, 1f);
+            image.raycastTarget = false;
+
+            _fade = img.AddComponent<CanvasGroup>();
+            _fade.alpha = 0f;
+            _fade.blocksRaycasts = false;
+        }
+
+        // ==================================================================
+        // Persiapan dunia
+        // ==================================================================
+
+        /// <summary>
+        /// Cari objek scene berdasarkan nama, TERMASUK yang sedang non-aktif
+        /// (MissionPlayer & MissionEnemyTemplate sengaja dimatikan di menu).
+        /// GameObject.Find tidak bisa menemukan objek non-aktif.
+        /// </summary>
+        private static GameObject FindSceneObject(string name)
+        {
+            GameObject[] all = FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < all.Length; i++)
+            {
+                if (all[i] != null && all[i].name == name) return all[i];
+            }
+            return null;
+        }
+
+        private bool PrepareWorld()
+        {
+            if (_player == null)
+            {
+                _player = FindSceneObject("MissionPlayer");
+                if (_player == null)
+                {
+                    Debug.LogError("[Mission] GameObject 'MissionPlayer' tidak ditemukan di scene.");
+                    return false;
+                }
+            }
+
+            if (_enemyTemplate == null) _enemyTemplate = FindSceneObject("MissionEnemyTemplate");
+            if (_blacksmithTemplate == null) _blacksmithTemplate = FindSceneObject("MissionBlacksmithTemplate");
+            if (_stoneTemplate == null) _stoneTemplate = FindSceneObject("MissionStoneTemplate");
+            if (bottleTemplate == null) bottleTemplate = FindSceneObject("MissionBottleTemplate");
+            if (charmTemplate == null) charmTemplate = FindSceneObject("MissionCharmTemplate");
+
+            if (villagerTemplates == null || villagerTemplates.Length == 0)
+            {
+                List<GameObject> vs = new List<GameObject>();
+                for (int i = 1; i <= 4; i++)
+                {
+                    GameObject t = FindSceneObject("MissionVillagerTemplate" + i);
+                    if (t != null) vs.Add(t);
+                }
+                if (vs.Count > 0) villagerTemplates = vs.ToArray();
+            }
+            if (_updaterPrefab == null) _updaterPrefab = FindSceneObject("MissionUpdater");
+            if (_hudCanvas == null) _hudCanvas = FindSceneObject("MissionHudCanvas");
+
+            _midPlayer = _player.GetComponent<MID_Player>();
+            _playerInput = _player.GetComponent<PlayerInput>();
+            _playerHealth = _player.GetComponent<Health>();
+            _heroDeath = _player.GetComponent<HeroDeath>();
+            _playerRb = _player.GetComponent<Rigidbody>();
+
+            if (_rig == null && _player != null)
+            {
+                GameObject camGo = new GameObject("MissionCamera");
+                camGo.transform.SetParent(transform, false);
+                _rig = camGo.AddComponent<MissionCameraRig>();
+                _rig.Init(_player.transform);
+
+                if (_midPlayer != null) _midPlayer.cameraTransform = _rig.transform;
+                if (_playerInput != null) _playerInput.camera = _rig.Cam;
+            }
+
+            if (_playerHealth != null)
+            {
+                // seimbangkan dengan 4-9 monster (12 dmg / 2.4s)
+                _playerHealth.maxHealth = 150f;
+                _playerHealth.ResetHealth();
+
+                _playerHealth.Died -= OnPlayerDied;
+                _playerHealth.Died += OnPlayerDied;
+                _playerHealth.Damaged -= OnPlayerDamaged;
+                _playerHealth.Damaged += OnPlayerDamaged;
+            }
+
+            // MissionUpdater (DrakkarUpdater) sengaja TIDAK dinyalakan: pemain
+            // memakai DashTrail biasa, bukan DrakkarTrail, sehingga updater itu
+            // hanya memunculkan NullReferenceException tiap frame.
+            return true;
+        }
+
+        /// <summary>Matikan kamera menu, sembunyikan canvas menu, nyalakan kamera gameplay.</summary>
+        private void EnterWorldView()
+        {
+            // kamera menu (CameraLoop) dimatikan supaya kamera misi yang dipakai
+            Camera[] cams = FindObjectsByType<Camera>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < cams.Length; i++)
+            {
+                Camera c = cams[i];
+                if (c == null) continue;
+                if (_rig != null && c.gameObject == _rig.gameObject) continue;
+                c.enabled = false;
+                AudioListener al = c.GetComponent<AudioListener>();
+                if (al != null) al.enabled = false;
+            }
+
+            GameObject menu = GameObject.Find("Menu");
+            if (menu != null) menu.SetActive(false);
+
+            // Rig kamera menu (CameraLoop + ControlSwitch) dimatikan total:
+            // ControlSwitch bisa menyalakan kembali kameranya setiap frame.
+            GameObject menuCams = GameObject.Find("Cameras");
+            if (menuCams != null) menuCams.SetActive(false);
+
+            Cursor.lockState = lockCursorDuringPlay ? CursorLockMode.Locked : CursorLockMode.None;
+            Cursor.visible = !lockCursorDuringPlay;
+        }
+
+        /// <summary>
+        /// Optimasi saat masuk kamera pemain: scene Viking Village berat
+        /// (hujan puluhan ribu partikel + ripple raycast 3000/detik + planar
+        /// reflection + shadow jarak jauh). Saat bermain kamera berada DI DALAM
+        /// volume hujan, jadi overdraw dan beban GPU naik drastis.
+        /// </summary>
+        private void ApplyGameplayPerformance(bool gameplay)
+        {
+            // 1. Batasi FPS. MID_Player mematikan vsync dan membiarkan FPS tanpa
+            //    batas; di laptop itu memicu throttling dan terasa patah-patah.
+            QualitySettings.vSyncCount = 0;
+            Application.targetFrameRate = gameplay ? 120 : -1;
+
+            // 2. Jarak bayangan 150 m -> 70 m saat bermain.
+            QualitySettings.shadowDistance = gameplay ? 70f : 150f;
+
+            StormNightWeather weather = FindFirstObjectByType<StormNightWeather>(FindObjectsInactive.Include);
+            if (weather != null)
+            {
+                // 3. Ripple hujan = ribuan raycast per detik. Dimatikan saat
+                //    bermain; hujan tetap terlihat.
+                weather.rainSplashEnabled = !gameplay;
+
+                // 4. Kepadatan tetes diturunkan sedikit di dalam area bermain.
+                weather.SetRainIntensity(gameplay ? 0.55f : 1f);
+            }
+        }
+
+        private void ExitWorldView()
+        {
+            GameObject menu = GameObject.Find("Menu");
+            if (menu != null) menu.SetActive(true);
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+        }
+
+        private void ActivatePlayer(Vector3 position, float yaw)
+        {
+            if (_player == null) return;
+
+            _player.transform.position = Grounded(position) + Vector3.up * 0.05f;
+            _player.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
+            _player.SetActive(true);
+
+            if (_playerRb != null)
+            {
+                _playerRb.linearVelocity = Vector3.zero;
+                _playerRb.angularVelocity = Vector3.zero;
+            }
+
+            if (_rig != null)
+            {
+                _rig.SetTarget(_player.transform);
+                _rig.ExitToThirdPerson();
+            }
+        }
+
+        // ==================================================================
+        // Titik masuk yang dipanggil StoryFlow
+        // ==================================================================
+
+        /// <summary>Fade dari layar hitam ke gameplay (dipakai setelah bab Mission 1).</summary>
+        public IEnumerator BeginGameplay()
+        {
+            // layar langsung hitam (narasi bab baru saja selesai) supaya tidak
+            // ada satu frame dunia yang terlihat sebelum fade-in dimulai.
+            if (_fade != null) _fade.alpha = 1f;
+
+            if (!PrepareWorld())
+            {
+                Ending = StoryEnding.Happy;
+                yield break;
+            }
+
+            SetWeather(storm: true);
+            EnterWorldView();
+            ActivatePlayer(SpawnPoint, 8f);   // menghadap gerbang (masuk desa)
+
+            ApplyGameplayPerformance(true);
+            _gameplayActive = true;
+            _endingPhase = false;
+
+            // HUD nyawa milik project (Canvas.prefab: healthBar_Red/Blue + HeroHUD)
+            if (_hudCanvas != null) _hudCanvas.SetActive(true);
+
+            _hud.SetVisible(true);
+            _inventory.SetVisible(true);
+            _pause.allowToggle = true;
+
+            yield return FadeScreen(1f, 0f, 1.2f);
+            yield return new WaitForSecondsRealtime(0.4f);
+            debugStage = "gameplay-begun";
+        }
+
+        /// <summary>Menjalankan misi 1..3 lalu menyimpan hasilnya di Ending.</summary>
+        public IEnumerator RunMissions()
+        {
+            yield return Mission1();
+            yield return Mission2();
+            yield return Mission3();
+        }
+
+        // ==================================================================
+        // MISSION 1
+        // ==================================================================
+
+        private IEnumerator Mission1()
+        {
+            // --- Misi BARU muncul setelah pemain masuk melewati gerbang ---
+            _lastCheckpoint = SpawnPoint;
+            debugStage = "m1-wait-gate";
+
+            yield return WaitUntil(() => playerPos.z > GateInnerZ, 240f);
+
+            _hud.SetObjective(MissionText.M1Chapter, MissionText.M1Title, MissionText.M1ObjectiveGo);
+            _hud.PulseObjective();
+            _hud.SetHint(MissionText.M1Hint);
+            _showDistance = true;
+            SetMarker(BlacksmithFront);
+            debugStage = "m1-objective";
+
+            // --- gedoran pintu rumah di sebelah kanan, lalu SATU teriakan ---
+            yield return new WaitForSecondsRealtime(1.4f);
+
+            for (int i = 0; i < 3; i++)
+            {
+                PlayWorld(_knock, BlacksmithHouse + Vector3.up * 1.6f, 1f, 40f);
+                yield return new WaitForSecondsRealtime(0.8f);
+            }
+
+            yield return new WaitForSecondsRealtime(0.6f);
+            debugStage = "m1-knock-done";
+
+            PlayWorld(_help, BlacksmithHouse + Vector3.up * 1.8f, 0.95f, 55f);
+            yield return new WaitForSecondsRealtime(2.2f);
+            debugStage = "m1-help-done";
+
+            // --- pemain berjalan ke rumah; blacksmith SUDAH ADA, menunduk ketakutan ---
+            GameObject smith = MissionActorFactory.BuildNpcFromPrefab(
+                _blacksmithTemplate, MissionActorFactory.NpcLook.Blacksmith, null,
+                Grounded(BlacksmithFront) + Vector3.up * 0.1f);
+
+            if (smith == null)
+            {
+                smith = MissionActorFactory.BuildNpc(NpcKind.Blacksmith, 0);
+                smith.transform.position = Grounded(BlacksmithFront);
+            }
+
+            Vector3 toGate = (SpawnPoint - smith.transform.position);
+            toGate.y = 0f;
+            if (toGate.sqrMagnitude > 0.01f)
+                smith.transform.rotation = Quaternion.LookRotation(toGate.normalized, Vector3.up);
+
+            FearPose fear = smith.AddComponent<FearPose>();
+            fear.crouching = true;          // menunduk, tangan menutup kepala
+            _spawned.Add(smith);
+
+            yield return WaitUntil(() => Horiz(playerPos, BlacksmithFront) < 13f, 180f);
+
+            debugStage = "m1-arrived";
+
+            ClearMarker();
+            _showDistance = false;
+
+            _hud.SetObjectiveText(MissionText.M1ObjectiveFight);
+            _hud.PulseObjective();
+            _hud.SetHint(string.Empty);
+
+            SpawnWave(Mission1Enemies, BlacksmithFront, 4f, 9f, 1f, 12f, 1f);
+            _hud.SetCounter(0, Mission1Enemies);
+            // ramuan healing berserakan di sekitar rumah blacksmith
+            SpawnPotions(4, BlacksmithFront, 6f, 20f);
+            debugStage = "m1-fight";
+
+            yield return WaitUntil(() => _aliveEnemies <= 0, 420f);
+
+            debugStage = "m1-cleared";
+
+            // --- blacksmith BERDIRI TEGAK, lalu kamera ke arahnya ---
+            if (fear != null) fear.crouching = false;
+            yield return new WaitForSecondsRealtime(1.1f);
+
+            smith.GetComponent<NpcActor>().FacePoint(playerPos);
+
+            // item melayang di depan blacksmith (batu LowlyPoly + api)
+            GameObject stone = MissionActorFactory.BuildFlintstoneFromStone(_stoneTemplate, null, Vector3.zero);
+            if (stone == null) stone = MissionActorFactory.BuildFlintstone(null, Vector3.zero);
+
+            stone.transform.SetParent(null, true);
+            stone.transform.position = smith.transform.position + smith.transform.up * 1.25f + smith.transform.forward * 0.75f;
+            stone.transform.localScale = Vector3.zero;
+            _spawned.Add(stone);
+
+            // --- dialog + popup "You receive Runic Flintstone" (tetap first person) ---
+            NpcActor smithActor = BeginFirstPerson(smith);
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return _dialogue.Play(MissionText.BlacksmithSpeaker, MissionText.BlacksmithLines);
+            yield return GiveItem(MissionItem.Flintstone, stone);
+            if (smithActor != null) { smithActor.speaking = false; smithActor.lookTarget = null; }
+            EndFirstPerson();
+
+            yield return new WaitForSecondsRealtime(0.4f);
+
+            _hud.SetObjective(MissionText.M2Chapter, MissionText.M2Title, MissionText.M2ObjectiveGo);
+            _hud.ShowSubtitle(StoryText.Mission2Intro, 6.5f);
+            yield return new WaitForSecondsRealtime(2.2f);
+        }
+
+        // ==================================================================
+        // MISSION 2
+        // ==================================================================
+
+        private IEnumerator Mission2()
+        {
+            _hud.SetObjective(MissionText.M2Chapter, MissionText.M2Title, MissionText.M2ObjectiveGo);
+            _hud.SetHint(MissionText.M2Hint);
+            _hud.PulseObjective();
+            _lastCheckpoint = DocksCenter + new Vector3(0f, 0f, -12f);
+
+            _showDistance = true;
+            SetMarker(DocksCenter + new Vector3(0f, 0f, -3f));
+
+            // teriakan warga samar, makin keras ketika mendekat
+            AudioSource crowd = PlayWorldLoop(_crowd, DocksCenter + Vector3.up * 2f, 0.55f, 12f, 70f);
+
+            yield return WaitUntil(() => Horiz(playerPos, DocksCenter) < 26f, 240f);
+
+            ClearMarker();
+            _showDistance = false;
+
+            if (crowd != null) StartCoroutine(FadeOutSource(crowd, 1.8f));
+
+            _hud.SetObjectiveText(MissionText.M2ObjectiveFight);
+            _hud.PulseObjective();
+            _hud.SetHint(string.Empty);
+
+            SpawnWave(Mission2Enemies, DocksCenter, 6f, 15f, 1f, 12f, 1.05f);
+            _hud.SetCounter(0, Mission2Enemies);
+
+            SpawnVillagers(DocksCenter, VillagerCount);
+
+            // ramuan healing berserakan di area dermaga
+            SpawnPotions(5, DocksCenter, 8f, 24f);
+
+            yield return WaitUntil(() => _aliveEnemies <= 0, 600f);
+
+            yield return new WaitForSecondsRealtime(1f);
+
+            // --- warga dan kepala desa berkumpul mengelilingi pemain ---
+            yield return GatherVillage();
+
+            yield return new WaitForSecondsRealtime(0.8f);
+
+            _hud.SetObjective(MissionText.M3Chapter, MissionText.M3Title, MissionText.M3ObjectiveGo);
+            _hud.ShowSubtitle(StoryText.Mission3Intro, 7f);
+            yield return new WaitForSecondsRealtime(2f);
+        }
+
+        // ==================================================================
+        // MISSION 3
+        // ==================================================================
+
+        private IEnumerator Mission3()
+        {
+            _hud.SetObjective(MissionText.M3Chapter, MissionText.M3Title, MissionText.M3ObjectiveGo);
+            _hud.SetHint(MissionText.M3Hint);
+            _hud.PulseObjective();
+            _lastCheckpoint = AltarCenter + new Vector3(0f, 0f, 14f);
+
+            GameObject altar = MissionActorFactory.BuildAltar(null, Grounded(AltarCenter), 7f);
+            _spawned.Add(altar);
+
+            _showDistance = true;
+            SetMarker(AltarCenter);
+
+            yield return WaitUntil(() => Horiz(playerPos, AltarCenter) < 18f, 300f);
+
+            ClearMarker();
+            _showDistance = false;
+
+            // --- final boss muncul ---
+            GameObject boss = SpawnBoss(AltarCenter + (playerPos - AltarCenter).normalized * 5f);
+
+            // Dialog: TIDAK boleh saling menyerang dulu.
+            EnemyAI bossAI = boss != null ? boss.GetComponent<EnemyAI>() : null;
+            if (bossAI != null) bossAI.enabled = false;
+            Health bossHealth = boss != null ? boss.GetComponent<Health>() : null;
+            if (bossHealth != null) bossHealth.invulnerabilityDuration = 900f;   // kebal selama dialog
+
+            _hud.ShowTitleCard(MissionText.BossTitleCard, string.Empty, 2.4f);
+            yield return new WaitForSecondsRealtime(1.2f);
+
+            if (boss != null && _bossVoice != null)
+                PlayWorld(_bossVoice, boss.transform.position + Vector3.up * 2.4f, 1f, 45f);
+
+            if (boss != null)
+                yield return TalkFirstPerson(boss, MissionText.BossSpeaker, MissionText.BossLines, 1.9f);
+
+            _bossFight = true;
+            debugStage = "m3-dialogue-done";
+
+            // --- notifikasi: darah boss kebal, harus pakai kedua pusaka ---
+            _hud.SetObjectiveText(MissionText.M3ObjectiveFight);
+            _hud.PulseObjective();
+            _hud.SetHint("Tekan E untuk memakai Runic Flintstone + Ancestral Blood Charm");
+            _hud.ShowSubtitle("The King's blood repels steel. Invoke the Runic Flintstone and the Ancestral Blood Charm (press E).", 7.5f);
+
+            if (bossAI != null) bossAI.enabled = true;
+
+            // tunggu pemain memakai kedua pusaka
+            yield return WaitUntil(() => Keyboard.current != null
+                                        && Keyboard.current.eKey.wasPressedThisFrame
+                                        && _inventory.Has(MissionItem.Flintstone)
+                                        && _inventory.Has(MissionItem.BloodCharm), 900f);
+
+            if (bossHealth != null) bossHealth.invulnerabilityDuration = 0.12f;
+            _hud.SetHint(string.Empty);
+            _hud.ShowSubtitle("The curse breaks — the Cursed King can be wounded now!", 4.5f);
+            if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 1f);
+            debugStage = "m3-relics";
+
+            StartCoroutine(BossRegen(bossHealth));
+
+            SpawnWave(2, AltarCenter, 8f, 13f, 0.9f, 10f, 1f);
+
+            yield return WaitUntil(() => _playerDead || (boss == null || boss.GetComponent<Health>() == null || boss.GetComponent<Health>().IsDead), 900f);
+
+            if (_playerDead)
+            {
+                Ending = StoryEnding.Bad;
+                yield return new WaitForSecondsRealtime(1.4f);
+                yield return FadeScreen(0f, 1f, 1.2f);
+            }
+            else
+            {
+                Ending = StoryEnding.Happy;
+                yield return new WaitForSecondsRealtime(1.6f);
+                yield return FadeScreen(0f, 1f, 1.4f);
+            }
+        }
+
+        /// <summary>
+        /// Cutscene happy ending: pemain (bukan dimainkan) berjalan ke gerbang kiri
+        /// dekat arena final boss, sementara kamera mengikuti dari belakang.
+        /// </summary>
+        private IEnumerator HappyWalkCutscene()
+        {
+            if (_player == null) yield break;
+
+            Vector3 from = new Vector3(-14f, 5.4f, -30f);
+            Vector3 gate = new Vector3(-45f, 5.4f, -41f);
+
+            _player.SetActive(true);
+            Rigidbody rb = _player.GetComponent<Rigidbody>();
+            if (rb != null)
+            {
+                rb.isKinematic = true;
+                rb.position = from;
+            }
+            else
+            {
+                _player.transform.position = from;
+            }
+            Physics.SyncTransforms();
+
+            Vector3 dir = gate - from;
+            dir.y = 0f;
+            if (dir.sqrMagnitude > 0.01f)
+                _player.transform.rotation = Quaternion.LookRotation(dir.normalized, Vector3.up);
+
+            // animasi lari milik player diputar, tanpa input pemain
+            Animator anim = _player.GetComponentInChildren<Animator>();
+            if (anim != null)
+            {
+                anim.SetBool("IsRun", true);
+                anim.SetFloat("MoveSpeed", 1f);
+            }
+
+            if (_rig != null) { _rig.SetTarget(_player.transform); _rig.ExitToThirdPerson(); }
+
+            float duration = 7.5f;
+            float t = 0f;
+            while (t < duration)
+            {
+                t += Time.deltaTime;
+                Vector3 pos = Vector3.Lerp(from, gate, Mathf.Clamp01(t / duration));
+                if (rb != null) rb.position = pos; else _player.transform.position = pos;
+                Physics.SyncTransforms();
+                yield return null;
+            }
+
+            if (anim != null) anim.SetBool("IsRun", false);
+        }
+
+        // ==================================================================
+        // Ending: cuaca + fly-over desa
+        // ==================================================================
+
+        public IEnumerator FinishEnding(StoryEnding ending)
+        {
+            ClearEnemiesAndActors();
+            _gameplayActive = false;
+            _endingPhase = true;
+
+            if (_hudCanvas != null) _hudCanvas.SetActive(false);
+            ApplyGameplayPerformance(false);
+
+            SetWeather(storm: ending == StoryEnding.Bad);
+            AchievementStore.SetMenuBright(ending == StoryEnding.Happy);
+
+            // Suara hujan milik narasi cerita ikut berhenti saat desa menjadi cerah
+            StoryNarrationView narration = FindFirstObjectByType<StoryNarrationView>(FindObjectsInactive.Include);
+            if (narration != null) narration.SetStormActive(ending == StoryEnding.Bad);
+
+            // kamera fly-over: dari atas dermaga memandang desa
+            if (_rig != null)
+            {
+                Vector3 pos = new Vector3(-46f, 26f, 52f);
+                Quaternion rot = Quaternion.LookRotation((new Vector3(-10f, 6f, 0f) - pos).normalized, Vector3.up);
+                _rig.SetCinema(pos, rot);
+            }
+
+            _hud.SetVisible(true);
+            _hud.SetObjective(string.Empty, string.Empty, string.Empty);
+            _hud.SetCounter(0, 0);
+            _hud.SetHint(string.Empty);
+
+            yield return FadeScreen(1f, 0f, 1.6f);
+
+            _hud.ShowTitleCard(ending == StoryEnding.Happy ? MissionText.HappyCard : MissionText.BadCard,
+                               ending == StoryEnding.Happy ? MissionText.HappyCardSub : MissionText.BadCardSub, 5.5f);
+
+            yield return new WaitForSecondsRealtime(7f);
+
+            // --- happy ending: desa cerah + pemain berjalan sendiri ke gerbang kiri ---
+            if (ending == StoryEnding.Happy)
+            {
+                yield return HappyWalkCutscene();
+            }
+
+            _inventory.SetVisible(false);
+            _hud.SetVisible(false);
+            if (_pause != null) _pause.allowToggle = false;
+            yield return FadeScreen(0f, 1f, 1.2f);
+        }
+
+        // ==================================================================
+        // Spawn & tempur
+        // ==================================================================
+
+        private void SpawnWave(int count, Vector3 center, float minR, float maxR,
+                               float healthMul, float damage, float scale)
+        {
+            _currentWaveTotal = count;
+            _aliveEnemies = 0;
+
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 pos = FindFreeSpot(center, minR, maxR);
+                SpawnEnemy(pos, healthMul, damage, scale);
+            }
+        }
+
+        private GameObject SpawnEnemy(Vector3 pos, float healthMul, float damage, float scale)
+        {
+            if (_enemyTemplate == null) return null;
+
+            GameObject go = Instantiate(_enemyTemplate);
+            go.name = "Monster";
+            go.transform.SetParent(transform, true);
+            go.transform.position = Grounded(pos);
+            go.transform.rotation = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+            go.transform.localScale = Vector3.one * scale;
+
+            Health hp = go.GetComponent<Health>();
+            if (hp != null)
+            {
+                hp.maxHealth = Mathf.Round(hp.maxHealth * healthMul);
+                hp.destroyOnDeath = true;
+                hp.destroyDelay = 6f;
+                hp.debugLogs = false;
+                hp.ResetHealth();
+            }
+
+            EnemyAI ai = go.GetComponent<EnemyAI>();
+            if (ai != null)
+            {
+                // target ditunjuk langsung supaya tidak bergantung pada tag "Player"
+                ai.target = _player != null ? _player.transform : null;
+                ai.targetTag = string.Empty;
+                ai.attackDamage = damage;
+                ai.debugLogs = false;
+                ai.moveSpeed = 3.2f * Mathf.Max(0.9f, scale);
+                ai.detectRange = 60f;
+                ai.attackCooldown = 2.4f;
+            }
+
+            go.SetActive(true);
+
+            if (hp != null)
+            {
+                hp.Died += OnEnemyDied;
+                _enemyHealths.Add(hp);
+            }
+
+            EnemyTransforms.Add(go.transform);
+
+            _aliveEnemies++;
+            _spawned.Add(go);
+            return go;
+        }
+
+        private GameObject SpawnBoss(Vector3 pos)
+        {
+            GameObject boss = SpawnEnemy(pos, 4.2f, 22f, 1.65f);
+            if (boss == null) return null;
+
+            boss.name = "CursedKing_Placeholder";
+
+            // urutan penting: set maxHealth DULU, baru isi ulang HP-nya
+            Health hp = boss.GetComponent<Health>();
+            if (hp != null)
+            {
+                hp.maxHealth = 340f;
+                hp.ResetHealth();
+            }
+
+            EnemyAI ai = boss.GetComponent<EnemyAI>();
+            if (ai != null)
+            {
+                ai.moveSpeed = 3.4f;
+                ai.attackCooldown = 1.9f;
+                ai.attackDamage = 22f;
+                ai.stoppingDistance = 2.4f;
+                ai.attackRange = 3.2f;
+                ai.hitReach = 1.8f;
+            }
+
+            // warnai lebih gelap/merah supaya beda dari monster biasa
+            Renderer[] rs = boss.GetComponentsInChildren<Renderer>(true);
+            Material bossMat = MissionActorFactory.Mat(new Color(0.22f, 0.06f, 0.07f), true, 0.55f, 0.4f);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                if (rs[i] is ParticleSystemRenderer) continue;
+                rs[i].sharedMaterial = bossMat;
+            }
+
+            Light l = new GameObject("BossGlow").AddComponent<Light>();
+            l.transform.SetParent(boss.transform, false);
+            l.transform.localPosition = Vector3.up * 2f;
+            l.type = LightType.Point;
+            l.color = new Color(1f, 0.18f, 0.15f);
+            l.intensity = 6f;
+            l.range = 12f;
+            l.shadows = LightShadows.None;
+
+            return boss;
+        }
+
+        /// <summary>Boss menyembuhkan 2,5% HP tiap 10 detik (mode hard).</summary>
+        private IEnumerator BossRegen(Health boss)
+        {
+            while (true)
+            {
+                yield return new WaitForSecondsRealtime(10f);
+                if (boss == null || boss.IsDead || _endingPhase) yield break;
+                boss.Heal(boss.MaxHealth * 0.025f);
+            }
+        }
+
+        private void OnEnemyDied()
+        {
+            _aliveEnemies = Mathf.Max(0, _aliveEnemies - 1);
+            if (_hud != null && _showDistance == false)
+            {
+                int total = _currentWaveTotal > 0 ? _currentWaveTotal : _aliveEnemies;
+                _hud.SetCounter(Mathf.Max(0, total - _aliveEnemies), total);
+            }
+            if (_uiSfx != null && _tick != null) _uiSfx.PlayOneShot(_tick, 0.4f);
+        }
+
+        private int _currentWaveTotal;
+        private bool _bossFight;
+        private Vector3 _lastCheckpoint = SpawnPoint;
+
+        private void OnPlayerDied()
+        {
+            _playerDead = true;
+            if (_hud != null) _hud.FlashDamage();
+
+            if (!_bossFight)
+            {
+                if (_hud != null) _hud.ShowSubtitle("You fell. The curse drags you back to your feet...", 2.2f);
+                StartCoroutine(RespawnPlayer());
+            }
+        }
+
+        /// <summary>
+        /// Selama misi 1 & 2 kematian hanya menghukum (bangkit di checkpoint).
+        /// Hanya di pertarungan bos kematian berarti BAD ENDING.
+        /// </summary>
+        private IEnumerator RespawnPlayer()
+        {
+            yield return new WaitForSecondsRealtime(2.8f);
+            if (!_playerDead || _bossFight) yield break;
+
+            if (_heroDeath != null) _heroDeath.Revive();
+            if (_playerHealth != null) _playerHealth.ResetHealth();
+            _playerDead = false;
+
+            ActivatePlayer(_lastCheckpoint, _player.transform.eulerAngles.y);
+            if (_hud != null) _hud.SetHealth(_playerHealth != null ? _playerHealth.CurrentHealth : 100f,
+                                            _playerHealth != null ? _playerHealth.MaxHealth : 100f);
+        }
+
+        private void OnPlayerDamaged(DamageInfo info)
+        {
+            if (_hud != null) _hud.FlashDamage();
+        }
+
+        // ==================================================================
+        // NPC & item
+        // ==================================================================
+
+        private IEnumerator TalkFirstPerson(GameObject npc, string speaker, string[] lines, float lookOffset = 1.55f)
+        {
+            if (npc == null) yield break;
+
+            NpcActor actor = BeginFirstPerson(npc, lookOffset);
+
+            yield return new WaitForSecondsRealtime(0.75f);
+            yield return _dialogue.Play(speaker, lines);
+
+            if (actor != null)
+            {
+                actor.speaking = false;
+                actor.lookTarget = null;
+            }
+
+            EndFirstPerson();
+
+            yield return new WaitForSecondsRealtime(0.35f);
+        }
+
+        /// <summary>
+        /// Masuk mode orang pertama menghadap NPC. Dipisah dari dialognya supaya
+        /// popup "YOU RECEIVE" ikut tampil dalam mode first person (sesuai
+        /// permintaan: first person hanya saat dialog dan saat menerima barang).
+        /// </summary>
+        private NpcActor BeginFirstPerson(GameObject npc, float lookOffset = 1.55f)
+        {
+            FreezePlayer(true);
+            if (_pause != null) _pause.allowToggle = false;
+
+            Vector3 lookAt = npc.transform.position + Vector3.up * lookOffset;
+
+            Vector3 flat = npc.transform.position - playerPos;
+            flat.y = 0f;
+            if (flat.sqrMagnitude > 0.01f)
+                _player.transform.rotation = Quaternion.LookRotation(flat.normalized, Vector3.up);
+
+            if (_rig != null) _rig.EnterFirstPerson(lookAt);
+
+            NpcActor actor = npc.GetComponent<NpcActor>();
+            if (actor != null)
+            {
+                actor.speaking = true;
+                actor.lookTarget = _player.transform;
+            }
+            return actor;
+        }
+
+        private void EndFirstPerson()
+        {
+            if (_rig != null) _rig.ExitToThirdPerson();
+            if (_pause != null) _pause.allowToggle = true;
+            FreezePlayer(false);
+        }
+
+        private IEnumerator GiveItem(MissionItem item, GameObject worldProp)
+        {
+            _inventory.Add(item);
+            _inventory.ShowReceive(item, 2.4f);
+
+            if (_uiSfx != null && _sting != null) _uiSfx.PlayOneShot(_sting, 0.8f);
+            yield return new WaitForSecondsRealtime(0.35f);
+            if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.7f);
+
+            // item terbang ke arah pemain lalu menghilang
+            if (worldProp != null)
+            {
+                worldProp.transform.localScale = Vector3.zero;
+                float t = 0f;
+                Vector3 start = worldProp.transform.position;
+                while (t < 0.5f)
+                {
+                    t += Time.deltaTime;
+                    float k = Mathf.Clamp01(t / 0.5f);
+                    worldProp.transform.localScale = Vector3.one * Mathf.Lerp(0.001f, 1f, k);
+                    yield return null;
+                }
+
+                t = 0f;
+                Vector3 target = _player.transform.position + Vector3.up * 1.2f;
+                while (t < 0.7f)
+                {
+                    t += Time.deltaTime;
+                    float k = Mathf.Clamp01(t / 0.7f);
+                    worldProp.transform.position = Vector3.Lerp(start, target, k * k);
+                    worldProp.transform.localScale = Vector3.one * Mathf.Lerp(1f, 0.15f, k);
+                    yield return null;
+                }
+
+                Destroy(worldProp);
+            }
+
+            yield return new WaitForSecondsRealtime(1.4f);
+        }
+
+        private IEnumerator GatherVillage()
+        {
+            // kepala desa muncul di depan pemain (prefab sama dengan blacksmith,
+            // tampilan polos pakai baju coklat)
+            GameObject chief = MissionActorFactory.BuildNpcFromPrefab(
+                _blacksmithTemplate, MissionActorFactory.NpcLook.Chief, null, Grounded(playerPos));
+            if (chief == null) chief = MissionActorFactory.BuildNpc(NpcKind.Chief, 0);
+
+            Vector3 ahead = playerPos + _player.transform.forward * 3.6f;
+            chief.transform.position = Grounded(ahead);
+            chief.transform.rotation = Quaternion.LookRotation((playerPos - ahead).normalized, Vector3.up);
+            _spawned.Add(chief);
+            yield return PopIn(chief.transform);
+
+            // warga (yang tadi lari) membentuk lingkaran mengelilingi pemain & kepala desa
+            List<GameObject> villagers = new List<GameObject>();
+            for (int i = 0; i < _villagers.Count; i++)
+            {
+                if (_villagers[i] != null) villagers.Add(_villagers[i]);
+            }
+
+            int n = Mathf.Max(8, villagers.Count);
+            for (int i = 0; i < villagerTargets.Count; i++)
+            {
+                if (villagerTargets[i] != null && villagers.Count < n)
+                {
+                    villagers.Add(villagerTargets[i]);
+                }
+            }
+
+            // tambahan warga kalau yang lari kurang dari 8
+            while (villagers.Count < 8)
+            {
+                GameObject v = MissionActorFactory.BuildNpc(NpcKind.Villager, villagers.Count % 4);
+                v.transform.position = Grounded(playerPos + Random.insideUnitSphere * 9f);
+                NpcActor idle = v.GetComponent<NpcActor>();
+                if (idle != null) idle.enabled = false;
+                VillagerRunner runner = v.GetComponent<VillagerRunner>();
+                if (runner != null) runner.panic = false;
+                _spawned.Add(v);
+                villagers.Add(v);
+            }
+
+            float radius = 5.4f;
+            for (int i = 0; i < villagers.Count; i++)
+            {
+                float ang = (Mathf.PI * 2f / villagers.Count) * i;
+                Vector3 p = playerPos + new Vector3(Mathf.Cos(ang) * radius, 0f, Mathf.Sin(ang) * radius);
+                StartCoroutine(WalkTo(villagers[i], Grounded(p), 4.2f));
+
+                VillagerRunner runner = villagers[i].GetComponent<VillagerRunner>();
+                if (runner != null) runner.panic = false;
+            }
+
+            // kepala desa sedikit lebih dekat
+            StartCoroutine(WalkTo(chief, Grounded(playerPos + _player.transform.forward * 2.6f), 2.4f));
+
+            yield return new WaitForSecondsRealtime(1.6f);
+
+            // barang jimat muncul (prefab botol)
+            GameObject charm = MissionActorFactory.BuildCharmFromPrefab(charmTemplate, null, Vector3.zero);
+            charm.transform.SetParent(null, true);
+            charm.transform.position = chief.transform.position + chief.transform.up * 1.4f + chief.transform.forward * 0.8f;
+            charm.transform.localScale = Vector3.zero;
+            _spawned.Add(charm);
+
+            NpcActor chiefActor = BeginFirstPerson(chief);
+            yield return new WaitForSecondsRealtime(0.7f);
+            yield return _dialogue.Play(MissionText.ChiefSpeaker, MissionText.ChiefLines);
+            yield return GiveItem(MissionItem.BloodCharm, charm);
+            if (chiefActor != null) { chiefActor.speaking = false; chiefActor.lookTarget = null; }
+            EndFirstPerson();
+            yield return new WaitForSecondsRealtime(0.4f);
+        }
+
+        private IEnumerator WalkTo(GameObject npc, Vector3 target, float speed)
+        {
+            if (npc == null) yield break;
+            NpcActor actor = npc.GetComponent<NpcActor>();
+
+            // waktu tunggu dihitung dari jarak: warga yang jauh tetap sampai
+            float needed = Vector3.Distance(npc.transform.position, target) / Mathf.Max(0.5f, speed) + 4f;
+            float t = 0f;
+            while (t < needed && Vector3.Distance(npc.transform.position, target) > 0.35f)
+            {
+                t += Time.deltaTime;
+                npc.transform.position = Vector3.MoveTowards(npc.transform.position, target, speed * Time.deltaTime);
+                Vector3 dir = target - npc.transform.position;
+                dir.y = 0f;
+                if (dir.sqrMagnitude > 0.01f)
+                    npc.transform.rotation = Quaternion.Slerp(npc.transform.rotation,
+                        Quaternion.LookRotation(dir.normalized, Vector3.up), Time.deltaTime * 5f);
+                yield return null;
+            }
+            if (actor != null) actor.FacePoint(playerPos);
+        }
+
+        private IEnumerator PopIn(Transform t)
+        {
+            Vector3 target = t.localScale;
+            t.localScale = Vector3.zero;
+            float k = 0f;
+            while (k < 1f)
+            {
+                k += Time.deltaTime * 3.2f;
+                t.localScale = target * Mathf.Clamp01(k);
+                yield return null;
+            }
+            t.localScale = target;
+        }
+
+        // ------------------------------------------------------------------
+        // Warga & potion
+        // ------------------------------------------------------------------
+
+        private readonly List<GameObject> _villagers = new List<GameObject>();
+        private readonly List<GameObject> villagerTargets = new List<GameObject>();
+
+        private void SpawnVillagers(Vector3 center, int count)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                GameObject v = BuildVillager(i, center);
+                Vector3 pos = FindFreeSpot(center, 7f, 16f);
+                v.transform.position = Grounded(pos);
+
+                // NpcActor ikut mem-bob badan; untuk warga yang berlari, cukup
+                // VillagerRunner yang mengatur gerak badannya.
+                NpcActor idle = v.GetComponent<NpcActor>();
+                if (idle != null) idle.enabled = false;
+
+                VillagerRunner runner = v.GetComponent<VillagerRunner>();
+                if (runner != null)
+                {
+                    runner.areaCenter = Grounded(center);
+                    runner.areaRadius = 17f;
+                }
+
+                _villagers.Add(v);
+                villagerTargets.Add(v);
+                _spawned.Add(v);
+            }
+        }
+
+        /// <summary>Warga: prefab peasant (4 model), fallback primitif kalau asset kosong.</summary>
+        private GameObject BuildVillager(int index, Vector3 center)
+        {
+            Quaternion rot = Quaternion.Euler(0f, Random.Range(0f, 360f), 0f);
+            if (villagerTemplates != null && villagerTemplates.Length > 0)
+            {
+                GameObject prefab = villagerTemplates[index % villagerTemplates.Length];
+                GameObject v = MissionActorFactory.BuildVillagerPrefab(prefab, null, center, rot);
+                if (v != null) return v;
+            }
+
+            GameObject fallback = MissionActorFactory.BuildNpc(NpcKind.Villager, index);
+            fallback.transform.rotation = rot;
+            return fallback;
+        }
+
+        private readonly List<GameObject> _potionProps = new List<GameObject>();
+
+        /// <summary>Sebar ramuan healing acak di area (bisa diambil pemain).</summary>
+        private void SpawnPotions(int count, Vector3 center, float minR, float maxR)
+        {
+            for (int i = 0; i < count; i++)
+            {
+                Vector3 pos = FindFreeSpot(center, minR, maxR);
+                GameObject p = MissionActorFactory.BuildPotionFromPrefab(bottleTemplate, null, Vector3.zero);
+                if (p == null) continue;
+                p.transform.position = Grounded(pos) + Vector3.up * 0.85f;
+                _spawned.Add(p);
+                _potionProps.Add(p);
+            }
+        }
+
+        private void SpawnPotion(Vector3 pos)
+        {
+            GameObject p = MissionActorFactory.BuildPotionFromPrefab(bottleTemplate, null, Vector3.zero);
+            if (p == null) return;
+            p.transform.position = Grounded(pos) + Vector3.up * 0.85f;
+            _spawned.Add(p);
+            _potionProps.Add(p);
+        }
+
+        private void Update()
+        {
+            if (!_built) return;
+
+            // jarak ke tujuan (teks kecil di panel misi)
+            if (_showDistance && _marker != null && _hud != null && _player != null)
+            {
+                int metres = Mathf.RoundToInt(Horiz(playerPos, _marker.transform.position));
+                if (metres != _lastMetres)          // hanya tulis kalau angka berubah
+                {
+                    _lastMetres = metres;
+                    _hud.SetHint(metres + " m");
+                }
+            }
+
+            // Tombol ESC pause harus selalu hidup selagi bermain (bukan saat dialog
+            // atau adegan ending), jadi statusnya dipaksa tiap frame.
+            if (_pause != null)
+            {
+                bool allow = _gameplayActive && !_endingPhase && (_dialogue == null || !_dialogue.IsOpen);
+                if (allow != _lastAllowPause)
+                {
+                    _lastAllowPause = allow;
+                    _pause.allowToggle = allow;
+                }
+            }
+
+            // MID_Player.Start() menulis ulang targetFrameRate = -1 saat player
+            // diaktifkan, jadi batas FPS ditegakkan lagi di sini.
+            if (_gameplayActive && Application.targetFrameRate != 120)
+                Application.targetFrameRate = 120;
+
+            // Sampel FPS (rata-rata 1 detik) untuk mengukur optimasi.
+            _fpsAccum += Time.unscaledDeltaTime;
+            _fpsFrames++;
+            if (_fpsAccum >= 1f)
+            {
+                fpsAverage = _fpsFrames / _fpsAccum;
+                _fpsAccum = 0f;
+                _fpsFrames = 0;
+            }
+
+            // potion pickup: cari ramuan terdekat
+            if (_potionProps.Count > 0 && _player != null)
+            {
+                GameObject nearest = null;
+                float nearestDist = 2.4f;
+                for (int i = _potionProps.Count - 1; i >= 0; i--)
+                {
+                    if (_potionProps[i] == null) { _potionProps.RemoveAt(i); continue; }
+                    float d = Vector3.Distance(playerPos, _potionProps[i].transform.position);
+                    if (d < nearestDist) { nearestDist = d; nearest = _potionProps[i]; }
+                }
+
+                if (nearest != null)
+                {
+                    _hud.SetPrompt(MissionText.PotionPrompt);
+                    if (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame)
+                    {
+                        _hud.SetPrompt(string.Empty);
+                        TakePotion(nearest);
+                    }
+                }
+                else
+                {
+                    _hud.SetPrompt(string.Empty);
+                }
+            }
+
+            // minum ramuan dengan Q
+            if (_inventory != null && _inventory.Has(MissionItem.HealingBrew) &&
+                Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame)
+            {
+                DrinkPotion();
+            }
+        }
+
+        private void TakePotion(GameObject prop)
+        {
+            _inventory.Add(MissionItem.HealingBrew);
+            _inventory.ShowReceive(MissionItem.HealingBrew, 2.4f);   // popup "You Receive Healing Potion"
+            if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.6f);
+
+            if (prop != null)
+            {
+                _spawned.Remove(prop);
+                _potionProps.Remove(prop);
+                Destroy(prop);
+            }
+        }
+
+        private void DrinkPotion()
+        {
+            if (_playerHealth == null) return;
+            if (!_inventory.Remove(MissionItem.HealingBrew)) return;
+            _playerHealth.Heal(60f);
+            if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.5f);
+        }
+
+        // ==================================================================
+        // Marker tujuan
+        // ==================================================================
+
+        private void SetMarker(Vector3 pos)
+        {
+            ClearMarker();
+
+            GameObject root = new GameObject("ObjectiveMarker");
+            root.transform.SetParent(transform, false);
+            root.transform.position = pos;
+
+            Material m = MissionActorFactory.Mat(new Color(0.95f, 0.35f, 0.25f), true, 1.6f);
+            GameObject beam = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            beam.name = "Beam";
+            beam.transform.SetParent(root.transform, false);
+            beam.transform.localPosition = new Vector3(0f, 18f, 0f);
+            beam.transform.localScale = new Vector3(1.1f, 18f, 1.1f);
+            Destroy(beam.GetComponent<Collider>());
+            Renderer br = beam.GetComponent<Renderer>();
+            br.sharedMaterial = m;
+            br.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            br.receiveShadows = false;
+
+            GameObject ring = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            ring.name = "Ring";
+            ring.transform.SetParent(root.transform, false);
+            ring.transform.localPosition = new Vector3(0f, 0.06f, 0f);
+            ring.transform.localScale = new Vector3(3.2f, 0.04f, 3.2f);
+            Destroy(ring.GetComponent<Collider>());
+            Renderer rr = ring.GetComponent<Renderer>();
+            rr.sharedMaterial = m;
+            rr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+
+            root.AddComponent<MarkerPulse>();
+            _marker = root;
+        }
+
+        private void ClearMarker()
+        {
+            if (_marker != null)
+            {
+                Destroy(_marker);
+                _marker = null;
+            }
+        }
+
+        // ==================================================================
+        // Utilitas dunia
+        // ==================================================================
+
+        private Vector3 playerPos
+        {
+            get { return _player != null ? _player.transform.position : Vector3.zero; }
+        }
+
+        private static float Horiz(Vector3 a, Vector3 b)
+        {
+            a.y = 0f; b.y = 0f;
+            return Vector3.Distance(a, b);
+        }
+
+        /// <summary>Y tanah sebenarnya (collider terrain), bukan atap.</summary>
+        public static Vector3 Grounded(Vector3 p)
+        {
+            RaycastHit[] hits = Physics.RaycastAll(new Vector3(p.x, p.y + 60f, p.z), Vector3.down, 160f,
+                                                   ~0, QueryTriggerInteraction.Ignore);
+            float best = float.NaN;
+            for (int i = 0; i < hits.Length; i++)
+            {
+                string n = hits[i].collider.gameObject.name.ToLowerInvariant();
+                if (n.IndexOf("terrain") < 0) continue;
+                float y = hits[i].point.y;
+                if (float.IsNaN(best) || y > best) best = y;
+            }
+            if (float.IsNaN(best)) return p;
+            return new Vector3(p.x, best, p.z);
+        }
+
+        private static Vector3 FindFreeSpot(Vector3 center, float minR, float maxR)
+        {
+            for (int attempt = 0; attempt < 30; attempt++)
+            {
+                float ang = Random.Range(0f, Mathf.PI * 2f);
+                float r = Random.Range(minR, maxR);
+                Vector3 candidate = center + new Vector3(Mathf.Cos(ang) * r, 0f, Mathf.Sin(ang) * r);
+                Vector3 grounded = Grounded(candidate);
+
+                if (Physics.CheckSphere(grounded + Vector3.up * 1.0f, 0.55f, ~0, QueryTriggerInteraction.Ignore))
+                    continue;
+
+                return grounded;
+            }
+            return Grounded(center);
+        }
+
+        private IEnumerator WaitUntil(System.Func<bool> condition, float timeout)
+        {
+            float t = 0f;
+            while (!condition() && t < timeout)
+            {
+                t += Time.deltaTime;
+                yield return null;
+            }
+        }
+
+        // ==================================================================
+        // Audio
+        // ==================================================================
+
+        private void PlayWorld(AudioClip clip, Vector3 pos, float volume, float maxDistance)
+        {
+            if (clip == null) return;
+
+            GameObject go = new GameObject("Sfx_" + clip.name);
+            go.transform.SetParent(transform, false);
+            go.transform.position = pos;
+
+            AudioSource src = go.AddComponent<AudioSource>();
+            src.clip = clip;
+            src.volume = volume;
+            src.spatialBlend = 0.88f;
+            src.rolloffMode = AudioRolloffMode.Linear;
+            src.minDistance = 4f;
+            src.maxDistance = maxDistance;
+            src.dopplerLevel = 0f;
+            src.Play();
+
+            Destroy(go, clip.length + 0.4f);
+        }
+
+        private AudioSource PlayWorldLoop(AudioClip clip, Vector3 pos, float volume, float minDist, float maxDist)
+        {
+            if (clip == null) return null;
+
+            GameObject go = new GameObject("Loop_" + clip.name);
+            go.transform.SetParent(transform, false);
+            go.transform.position = pos;
+
+            AudioSource src = go.AddComponent<AudioSource>();
+            src.clip = clip;
+            src.loop = true;
+            src.volume = volume;
+            src.spatialBlend = 0.9f;
+            src.rolloffMode = AudioRolloffMode.Linear;
+            src.minDistance = minDist;
+            src.maxDistance = maxDist;
+            src.dopplerLevel = 0f;
+            src.Play();
+
+            return src;
+        }
+
+        private IEnumerator FadeOutSource(AudioSource src, float duration)
+        {
+            if (src == null) yield break;
+            float start = src.volume;
+            float t = 0f;
+            while (t < duration && src != null)
+            {
+                t += Time.deltaTime;
+                src.volume = Mathf.Lerp(start, 0f, t / duration);
+                yield return null;
+            }
+            if (src != null) Destroy(src.gameObject);
+        }
+
+        // ==================================================================
+        // Cuaca & fade
+        // ==================================================================
+
+        private void SetWeather(bool storm)
+        {
+            StormNightWeather weather = FindFirstObjectByType<StormNightWeather>(FindObjectsInactive.Include);
+            if (weather != null) weather.SetClearSky(!storm);
+        }
+
+        private IEnumerator FadeScreen(float from, float to, float duration)
+        {
+            if (_fade == null) yield break;
+            _fade.alpha = from;
+            float t = 0f;
+            while (t < duration)
+            {
+                t += Time.unscaledDeltaTime;
+                _fade.alpha = Mathf.Lerp(from, to, t / duration);
+                yield return null;
+            }
+            _fade.alpha = to;
+        }
+
+        // ==================================================================
+        // Pemain
+        // ==================================================================
+
+        private void FreezePlayer(bool frozen)
+        {
+            if (_midPlayer != null) _midPlayer.enabled = !frozen;
+            if (_playerInput != null) _playerInput.enabled = !frozen;
+
+            if (frozen && _playerRb != null)
+            {
+                _playerRb.linearVelocity = Vector3.zero;
+                _playerRb.angularVelocity = Vector3.zero;
+            }
+        }
+
+        private void OnPauseChanged(bool paused)
+        {
+            if (_playerInput != null) _playerInput.enabled = !paused;
+            if (_midPlayer != null) _midPlayer.enabled = !paused;
+        }
+
+        private void BackToMainMenu()
+        {
+            ClearEnemiesAndActors();
+            ExitWorldView();
+            Time.timeScale = 1f;
+
+            StoryFlow flow = FindFirstObjectByType<StoryFlow>(FindObjectsInactive.Include);
+            if (flow != null) flow.AbortAndReturnToMenu();
+            else SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+        }
+
+        // ==================================================================
+        // Bersih-bersih
+        // ==================================================================
+
+        private void ClearEnemiesAndActors()
+        {
+            for (int i = 0; i < _spawned.Count; i++)
+            {
+                if (_spawned[i] != null) Destroy(_spawned[i]);
+            }
+            _spawned.Clear();
+            _villagers.Clear();
+            villagerTargets.Clear();
+            _enemyHealths.Clear();
+            EnemyTransforms.Clear();
+            _potionProps.Clear();
+            ClearMarker();
+        }
+
+        /// <summary>Dipanggil saat cerita dibatalkan / scene dimuat ulang.</summary>
+        public void Shutdown()
+        {
+            StopAllCoroutines();
+            ClearEnemiesAndActors();
+
+            _gameplayActive = false;
+            _endingPhase = false;
+            if (_hudCanvas != null) _hudCanvas.SetActive(false);
+            ApplyGameplayPerformance(false);
+
+            if (_uiRoot != null)
+            {
+                Destroy(_uiRoot);
+                _uiRoot = null;
+            }
+
+            _hud = null;
+            _dialogue = null;
+            _inventory = null;
+            _pause = null;
+
+            if (_rig != null)
+            {
+                Destroy(_rig.gameObject);
+                _rig = null;
+            }
+
+            if (_player != null) _player.SetActive(false);
+
+            _audioRoot = null;
+            _uiSfx = null;
+            _built = false;
+            _bossFight = false;
+            _playerDead = false;
+            _potionProps.Clear();
+            _showDistance = false;
+
+            Time.timeScale = 1f;
+        }
+    }
+
+    /// <summary>Denyut pelan untuk balok penanda tujuan.</summary>
+    public class MarkerPulse : MonoBehaviour
+    {
+        private Renderer[] _renderers;
+        private MaterialPropertyBlock _block;
+        private static readonly int BaseColorId = Shader.PropertyToID("_BaseColor");
+        private static readonly int EmissionId = Shader.PropertyToID("_EmissionColor");
+        private float _t;
+
+        private void Start()
+        {
+            _renderers = GetComponentsInChildren<Renderer>();
+            _block = new MaterialPropertyBlock();
+        }
+
+        private void Update()
+        {
+            if (_renderers == null || _block == null) return;
+
+            _t += Time.deltaTime;
+            float k = 0.55f + Mathf.Sin(_t * 2.4f) * 0.25f;
+            Color c = new Color(0.95f * k, 0.35f * k, 0.25f * k, 1f);
+
+            // MaterialPropertyBlock: tidak membuat instance material baru tiap
+            // frame (dulu .material dipanggil per renderer per frame).
+            for (int i = 0; i < _renderers.Length; i++)
+            {
+                Renderer rd = _renderers[i];
+                if (rd == null) continue;
+                rd.GetPropertyBlock(_block);
+                _block.SetColor(BaseColorId, c);
+                _block.SetColor(EmissionId, c);
+                rd.SetPropertyBlock(_block);
+            }
+        }
+    }
+}

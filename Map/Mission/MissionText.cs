@@ -1,0 +1,118 @@
+using UnityEngine;
+
+namespace BloodSlasher.Mission
+{
+    /// <summary>
+    /// Semua teks gameplay yang baru (tujuan misi, popup item, dialog bos,
+    /// menu pause). Cerita bab tetap tinggal di StoryText supaya naskah asli
+    /// tidak berubah.
+    /// </summary>
+    public static class MissionText
+    {
+        // ------------------------------------------------------------------
+        // Tujuan misi (selalu tampil di pojok kiri atas)
+        // ------------------------------------------------------------------
+
+        public const string M1Chapter = "MISSION I";
+        public const string M1Title = "SCREAMS BEHIND THE WOODEN WALLS";
+        public const string M1ObjectiveGo = "Reach the blacksmith's house";
+        public const string M1ObjectiveFight = "Slay the monsters at the blacksmith's house";
+        public const string M1Hint = "Follow the screams";
+
+        public const string M2Chapter = "MISSION II";
+        public const string M2Title = "PLAGUE AT THE DOCKS";
+        public const string M2ObjectiveGo = "Reach the docks — the villagers are being hunted";
+        public const string M2ObjectiveFight = "Slay the monsters at the docks";
+        public const string M2Hint = "Not one villager may die";
+
+        public const string M3Chapter = "MISSION III";
+        public const string M3Title = "THE FATE OF VALDRIS";
+        public const string M3ObjectiveGo = "Go to the ancient stone altar at the northern edge";
+        public const string M3ObjectiveFight = "Defeat the Cursed King";
+        public const string M3Hint = "End the endless rain";
+
+        // ------------------------------------------------------------------
+        // Nama item
+        // ------------------------------------------------------------------
+
+        public const string FlintstoneName = "Runic Flintstone";
+        public const string FlintstoneDesc = "A plain stone veined with living fire. Keeps a cold blade burning.";
+
+        public const string CharmName = "Ancestral Blood Charm";
+        public const string CharmDesc = "A ward of the ancestors. Weakens the King's curse.";
+
+        public const string PotionName = "Healing Potion";
+        public const string PotionDesc = "Press Q to drink. Restores 60 health.";
+
+        public const string ReceiveHeader = "YOU RECEIVE";
+
+        // ------------------------------------------------------------------
+        // Dialog blacksmith (lanjutan naskah Mission1Reward, dipotong per baris)
+        // ------------------------------------------------------------------
+
+        public const string BlacksmithSpeaker = "BLACKSMITH";
+
+        public static readonly string[] BlacksmithLines =
+        {
+            "Thank you, Warrior! Had you arrived a second later, my family would surely be dead.",
+            "I saw you cut them down at my door. No one else came. No one else ever does.",
+            "Take this Runic Flintstone. This storm weakens ordinary fire, but this stone will keep the embers of your blade burning —",
+            "and grant you the power to shatter the hardened armor of the monsters gathering at the docks. Go. My family is safe now."
+        };
+
+        // ------------------------------------------------------------------
+        // Dialog village chief
+        // ------------------------------------------------------------------
+
+        public const string ChiefSpeaker = "VILLAGE CHIEF";
+
+        public static readonly string[] ChiefLines =
+        {
+            "They came out of the water while we slept. We ran until our legs burned, and still they kept coming.",
+            "You held the line alone, Blood Slasher. These people will tell that story until the roofs rot.",
+            "But the source of all this chaos lies at the ancient stone altar at the northern edge, where the Cursed King is opening the gates of darkness.",
+            "Take this Ancestral Blood Charm. It is the only ward capable of sealing the curse once the King is weakened. End it — for Valdris."
+        };
+
+        // ------------------------------------------------------------------
+        // Dialog final boss
+        // ------------------------------------------------------------------
+
+        public const string BossSpeaker = "THE CURSED KING";
+        public const string BossTitleCard = "THE CURSED KING";
+
+        public static readonly string[] BossLines =
+        {
+            "At last. The red-masked butcher crawls out of the mud to stand before me.",
+            "I have watched you carve through my children all night — and still you come, sword smoking, eyes full of hope.",
+            "Do you hear it? This rain is not weather. It is a hymn. Every drop a soul that Valdris has already given me.",
+            "And you brought me two more gifts: a flintstone, and a dead man's charm. Keep them. Wear them into the dark.",
+            "I want the lake to remember the shape of the warrior who almost mattered."
+        };
+
+        // ------------------------------------------------------------------
+        // Popup / HUD lain
+        // ------------------------------------------------------------------
+
+        public const string ClickToContinue = "CLICK  TO  CONTINUE";
+        public const string SkipDialogue = "PRESS  ESC  TO  SKIP  THE  SCENE";
+        public const string CounterFormat = "{0} / {1}";
+        public const string MonstersLeft = "monsters remain";
+
+        // Pause menu
+        public const string PauseTitle = "PAUSED";
+        public const string PauseResume = "RESUME";
+        public const string PauseVolume = "Volume";
+        public const string PauseBrightness = "Brightness";
+        public const string PauseBack = "BACK TO MAIN MENU";
+
+        // Ending title cards shown over the village fly-over
+        public const string HappyCard = "DAWN OVER VALDRIS";
+        public const string BadCard = "THE RAIN THAT NEVER ENDS";
+        public const string HappyCardSub = "The storm breaks. For the first time in a hundred years, the village wakes to sunlight.";
+        public const string BadCardSub = "The rain never stops. Valdris belongs to the lake now.";
+
+        // Hint untuk pick up potion
+        public const string PotionPrompt = "Press  E  to take the Healing Potion";
+    }
+}

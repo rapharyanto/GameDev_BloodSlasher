@@ -150,6 +150,23 @@ namespace BloodSlasher.Weather
         private readonly List<Light> _torchLights = new List<Light>();
         private readonly List<ParticleSystem> _torchParticles = new List<ParticleSystem>();
         private readonly List<twinkle> _torchTwinkles = new List<twinkle>();
+
+        // ------------------------------------------------------------------
+        // LANGIT CERAH (happy ending / main menu setelah happy ending)
+        // ------------------------------------------------------------------
+
+        [Header("Langit cerah - happy ending")]
+        [Tooltip("ON = badai berhenti, hujan mati, desa disinari matahari pagi.")]
+        public bool clearSky = false;
+        public Color daySunColor = new Color(1f, 0.94f, 0.82f);
+        public float daySunIntensity = 1.25f;
+        public Color dayAmbient = new Color(0.52f, 0.58f, 0.68f);
+        public Color dayFogColor = new Color(0.74f, 0.79f, 0.86f);
+        public float dayFogDensity = 0.0005f;
+        public Color daySkyTint = new Color(1f, 1f, 1f);
+        public float daySkyExposure = 1.05f;
+        public float dayPostExposure = 0.12f;
+
         private bool _torchesCollected;
         private float _nextFlash;
         private Coroutine _flashRoutine;
@@ -175,7 +192,12 @@ namespace BloodSlasher.Weather
         private void Awake()
         {
             CollectTorches();
-            DisableTorches();
+
+            // Cuaca menu SELALU ditentukan data permainan, bukan nilai serialized:
+            //   happy ending tercapai -> cerah, selain itu -> malam hujan badai.
+            clearSky = BloodSlasher.Story.AchievementStore.MenuBright;
+
+            if (!clearSky) DisableTorches();
             EnsureAudio();
             ApplyStormNight();
             ConfigureRain();
@@ -209,6 +231,13 @@ namespace BloodSlasher.Weather
             UpdateRainLightningBoost(Time.deltaTime);
 
             if (!Application.isPlaying) return;
+
+            // Langit cerah: tidak ada obor padam, tidak ada hujan, tidak ada petir.
+            if (clearSky)
+            {
+                SuppressStorm();
+                return;
+            }
 
             // Obor tetap mati walaupun ada script lain yang mencoba menyalakannya.
             DisableTorches();
@@ -252,6 +281,12 @@ namespace BloodSlasher.Weather
 
         public void ApplyStormNight()
         {
+            if (clearSky)
+            {
+                ApplyClearSky();
+                return;
+            }
+
             if (sun != null)
             {
                 sun.color = moonColor;
@@ -331,6 +366,88 @@ namespace BloodSlasher.Weather
             }
 
             ApplyPostExposure();
+        }
+
+        /// <summary>
+        /// Badai <-> cerah. Dipakai director misi: badai saat bermain, cerah saat
+        /// happy ending (dan tetap badai untuk bad ending).
+        /// </summary>
+        public void SetClearSky(bool clear)
+        {
+            clearSky = clear;
+
+            if (clear)
+            {
+                SuppressStorm();
+                ApplyClearSky();
+            }
+            else
+            {
+                ApplyStormNight();
+                ConfigureRain();
+                if (!IsSuppressedByLoading()) PrimeRainVolume();
+                if (rainAudio != null) rainAudio.mute = false;
+            }
+        }
+
+        /// <summary>Matikan hujan, petir, dan kabut hujan (tanpa menyentuh lighting).</summary>
+        private void SuppressStorm()
+        {
+            if (rain != null && rain.isPlaying)
+                rain.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            if (rainSplash != null && rainSplash.isPlaying)
+                rainSplash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            if (rainAudio != null) rainAudio.mute = true;
+            if (lightningLight != null) lightningLight.intensity = 0f;
+            if (rainHazeLight != null) rainHazeLight.enabled = false;
+            if (rainScreen != null) rainScreen.gameObject.SetActive(false);
+
+            if (_flashRoutine != null)
+            {
+                StopCoroutine(_flashRoutine);
+                _flashRoutine = null;
+            }
+        }
+
+        /// <summary>Pencahayaan siang yang bersih: matahari pagi, kabut tipis, langit terang.</summary>
+        private void ApplyClearSky()
+        {
+            if (sun != null)
+            {
+                sun.color = daySunColor;
+                sun.intensity = daySunIntensity;
+                sun.transform.rotation = Quaternion.Euler(38f, 28f, 0f);
+                sun.shadows = LightShadows.Soft;
+                RenderSettings.sun = sun;
+            }
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = dayAmbient;
+            RenderSettings.ambientIntensity = 1f;
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogColor = dayFogColor;
+            RenderSettings.fogDensity = dayFogDensity;
+
+            if (skyboxMaterial != null)
+            {
+                if (skyboxMaterial.HasProperty("_Tint")) skyboxMaterial.SetColor("_Tint", daySkyTint);
+                if (skyboxMaterial.HasProperty("_Exposure")) skyboxMaterial.SetFloat("_Exposure", daySkyExposure);
+                RenderSettings.skybox = skyboxMaterial;
+            }
+
+            if (rainScreen != null) rainScreen.gameObject.SetActive(false);
+            if (rainHazeLight != null) rainHazeLight.enabled = false;
+            if (rainAudio != null) rainAudio.mute = true;
+            if (lightningLight != null) lightningLight.intensity = 0f;
+
+            postExposure = dayPostExposure;
+            ApplyPostExposure();
+
+            DynamicGI.UpdateEnvironment();
         }
 
         /// <summary>

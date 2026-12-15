@@ -124,6 +124,22 @@ namespace BloodSlasher.Story
         private const string Prefix = "bloodslasher.achievement.";
         private const string EndingPrefix = "bloodslasher.ending.";
         private const string StorySeenKey = "bloodslasher.story.seen";
+        private const string MenuBrightKey = "bloodslasher.menu.bright";
+
+        /// <summary>
+        /// True kalau main menu harus tampil CERAH (ending terakhir yang dicapai
+        /// adalah happy ending). Bad ending memaksa menu tetap gelap & hujan.
+        /// </summary>
+        public static bool MenuBright
+        {
+            get { return PlayerPrefs.GetInt(MenuBrightKey, 0) == 1; }
+        }
+
+        public static void SetMenuBright(bool bright)
+        {
+            PlayerPrefs.SetInt(MenuBrightKey, bright ? 1 : 0);
+            PlayerPrefs.Save();
+        }
 
         public static bool IsUnlocked(string id)
         {
@@ -192,6 +208,7 @@ namespace BloodSlasher.Story
             PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Happy);
             PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Bad);
             PlayerPrefs.DeleteKey(StorySeenKey);
+            PlayerPrefs.DeleteKey(MenuBrightKey);
             PlayerPrefs.Save();
         }
     }

@@ -34,8 +34,11 @@ public class MID_Camera : MonoBehaviour
 
     void Start()
     {
-        Cursor.lockState = CursorLockMode.Locked;
-        Cursor.visible = false;
+        // Kursor dibiarkan TERLIHAT dan hanya dikurung di dalam jendela:
+        // dengan Locked (kode lama) kursor hilang dan semua klik UI
+        // (menu, tas, tombol) tidak pernah kena tombolnya.
+        Cursor.lockState = CursorLockMode.Confined;
+        Cursor.visible = true;
 
         Vector3 angles = transform.eulerAngles;
         currentYaw = angles.y;
