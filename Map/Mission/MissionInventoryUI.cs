@@ -43,6 +43,9 @@ namespace BloodSlasher.Mission
 
         private Coroutine _popupRoutine;
 
+        /// <summary>Dipanggil saat pemain mengklik sebuah item di dalam tas.</summary>
+        public System.Action<MissionItem> onUseItem;
+
         // ------------------------------------------------------------------
 
         public IReadOnlyList<MissionItem> Items { get { return _items; } }
@@ -52,6 +55,8 @@ namespace BloodSlasher.Mission
             _canvas = StoryUiStyle.CreateCanvas("InventoryCanvas", transform, SortingOrder);
             _group = _canvas.gameObject.AddComponent<CanvasGroup>();
             _group.alpha = 1f;
+            // Tombol tas + slot item HARUS bisa diklik, jadi raycast dibiarkan
+            // hidup (isi canvas ini hanya ikon tas, bukan panel penuh layar).
             _group.blocksRaycasts = false;
             _group.interactable = false;
 
@@ -172,7 +177,13 @@ namespace BloodSlasher.Mission
 
         public void SetVisible(bool visible)
         {
-            if (_group != null) _group.alpha = visible ? 1f : 0f;
+            if (_group != null)
+            {
+                _group.alpha = visible ? 1f : 0f;
+                // hanya hidup saat bermain, supaya tidak menahan klik di menu
+                _group.blocksRaycasts = visible;
+                _group.interactable = visible;
+            }
         }
 
         public bool Has(MissionItem item) { return _items.Contains(item); }
@@ -249,6 +260,25 @@ namespace BloodSlasher.Mission
                                                StoryUiStyle.CreamDim, TextAnchor.UpperCenter);
             StoryUiStyle.Place(label.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 0f),
                                new Vector2(190f, 26f));
+
+            // ---- area klik: klik slot = pakai item ----
+            GameObject hit = new GameObject("Hit", typeof(RectTransform));
+            hit.transform.SetParent(slot.transform, false);
+            StoryUiStyle.Stretch(hit.GetComponent<RectTransform>());
+
+            Image hitImg = hit.AddComponent<Image>();
+            hitImg.color = new Color(0f, 0f, 0f, 0.001f);
+            hitImg.raycastTarget = true;
+
+            Button btn = hit.AddComponent<Button>();
+            btn.transition = Selectable.Transition.None;
+            btn.targetGraphic = hitImg;
+
+            MissionItem captured = item;
+            btn.onClick.AddListener(delegate
+            {
+                if (onUseItem != null) onUseItem(captured);
+            });
 
             _slotObjects[item] = slot;
             ReflowSlots();

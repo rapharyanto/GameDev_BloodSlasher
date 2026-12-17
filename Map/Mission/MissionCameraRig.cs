@@ -56,6 +56,7 @@ namespace BloodSlasher.Mission
         private Quaternion _cinemaRot;
 
         private bool _initialised;
+        private float _listenerCheck = 1.5f;
 
         // ------------------------------------------------------------------
 
@@ -78,6 +79,11 @@ namespace BloodSlasher.Mission
             if (_cam.GetComponent<AudioListener>() == null)
                 gameObject.AddComponent<AudioListener>();
 
+            // HANYA SATU AudioListener boleh hidup. Tanpa ini Unity menulis
+            // "There are 2 audio listeners in the scene" tiap frame (log
+            // membengkak + frame drop).
+            MissionCameraRig.EnsureSingleAudioListener(gameObject);
+
             _yaw = player != null ? player.eulerAngles.y : 0f;
             _pitch = 12f;
             _mode = Mode.Third;
@@ -94,6 +100,19 @@ namespace BloodSlasher.Mission
         {
             target = player;
             if (player != null) _smoothedPivot = player.position + Vector3.up * pivotHeight;
+        }
+
+        /// <summary>Matikan semua AudioListener lain supaya hanya satu yang aktif.</summary>
+        public static void EnsureSingleAudioListener(GameObject keep)
+        {
+            AudioListener[] all = FindObjectsByType<AudioListener>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < all.Length; i++)
+            {
+                AudioListener l = all[i];
+                if (l == null) continue;
+                if (l.gameObject == keep) { l.enabled = true; continue; }
+                if (l.enabled) l.enabled = false;
+            }
         }
 
         private void ApplyImmediate()
@@ -135,15 +154,60 @@ namespace BloodSlasher.Mission
         }
 
         // ------------------------------------------------------------------
+        // Getaran kamera (dipakai saat final boss meraung)
+        // ------------------------------------------------------------------
+
+        private float _shakeAmplitude;
+        private float _shakeDuration;
+        private float _shakeTime;
+        private float _shakeSeed;
+
+        /// <summary>Getarkan kamera selama <paramref name="duration"/> detik.</summary>
+        public void Shake(float amplitude = 0.22f, float duration = 1.1f)
+        {
+            _shakeAmplitude = amplitude;
+            _shakeDuration = Mathf.Max(0.05f, duration);
+            _shakeTime = 0f;
+            _shakeSeed = UnityEngine.Random.Range(0f, 100f);
+        }
+
+        public bool IsShaking { get { return _shakeTime < _shakeDuration; } }
+
+        private void ApplyShake()
+        {
+            if (_shakeTime >= _shakeDuration) return;
+
+            _shakeTime += Time.unscaledDeltaTime;
+            float k = Mathf.Clamp01(1f - _shakeTime / _shakeDuration);   // meluruh
+            float amp = _shakeAmplitude * k * k;
+
+            float t = Time.unscaledTime * 27f + _shakeSeed;
+            Vector3 offset = new Vector3(Mathf.PerlinNoise(t, 0.3f) - 0.5f,
+                                         Mathf.PerlinNoise(0.7f, t) - 0.5f,
+                                         0f) * (amp * 2f);
+
+            transform.position += transform.right * offset.x + transform.up * offset.y;
+            transform.rotation = transform.rotation * Quaternion.Euler(offset.y * 18f, offset.x * 18f, offset.x * 22f);
+        }
+
+        // ------------------------------------------------------------------
 
         private void LateUpdate()
         {
             if (!_initialised) return;
 
+            _listenerCheck -= Time.unscaledDeltaTime;
+            if (_listenerCheck <= 0f)
+            {
+                _listenerCheck = 1.5f;
+                EnsureSingleAudioListener(gameObject);
+            }
+
             if (_mode == Mode.Cinema)
             {
                 transform.position = Vector3.Lerp(transform.position, _cinemaPos, 1f - Mathf.Exp(-2.2f * Time.unscaledDeltaTime));
                 transform.rotation = Quaternion.Slerp(transform.rotation, _cinemaRot, 1f - Mathf.Exp(-2.2f * Time.unscaledDeltaTime));
+                ApplyShake();
                 return;
             }
 
@@ -153,6 +217,8 @@ namespace BloodSlasher.Mission
 
             if (_mode == Mode.Third) UpdateThird(Time.deltaTime);
             else UpdateFirst(Time.deltaTime);
+
+            ApplyShake();
         }
 
         private void ReadMouse()

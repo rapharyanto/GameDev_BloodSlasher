@@ -88,18 +88,30 @@ namespace BloodSlasher.Mission
         private int _fpsFrames;
 
         // ------------------------------------------------------------------
-        // Posisi dunia (sudah diukur di scene Viking Village)
+        // Posisi dunia — diukur langsung di scene Viking Village
         // ------------------------------------------------------------------
 
-        // Pemain mulai DI LUAR gerbang barat desa (sesuai alur peta):
-        // masuk lewat gerbang, baru bertemu musuh di depan rumah blacksmith.
-        private static readonly Vector3 SpawnPoint = new Vector3(-47.2f, 5.4f, -46f);
+        // Pemain spawn DI LUAR gerbang yang diapit dua menara pf_build_tower_02
+        // (menara 15.5,-39.3 dan 25.3,-38.2; gerbang pf_build_gate_01 di
+        // 20.4,-38.8). Pemain berdiri di luar, lalu berjalan masuk.
+        private static readonly Vector3 SpawnPoint = new Vector3(20.4f, 5.6f, -47f);
+
         // begitu pemain melewati garis gerbang ini, misi 1 baru muncul
-        private const float GateInnerZ = -37.5f;
-        private static readonly Vector3 BlacksmithHouse = new Vector3(-26f, 5.4f, -27f);
-        private static readonly Vector3 BlacksmithFront = new Vector3(-26f, 5.4f, -19.5f);
-        private static readonly Vector3 DocksCenter = new Vector3(-34f, 3.4f, 33f);
-        private static readonly Vector3 AltarCenter = new Vector3(0f, 5.4f, -34f);
+        private const float GateInnerZ = -36f;
+
+        // Mission 1: rumah blacksmith = pf_build_barracks_01 (28.1, -19.8)
+        private static readonly Vector3 BlacksmithHouse = new Vector3(28.1f, 5.9f, -19.8f);
+        private static readonly Vector3 BlacksmithFront = new Vector3(28.1f, 5.7f, -31f);
+
+        // Mission 2: dermaga, di antara dua jembatan prop_boardwalk_01
+        // (jembatan di -21.2,34.8 dan 9.6,28.2), di depan pf_build_boat_03
+        // (-14.8,30.7) dan pf_shed_10 (-7.8,28.9).
+        private static readonly Vector3 DocksCenter = new Vector3(-6.5f, 2.3f, 24.5f);
+        private static readonly Vector3 ChiefSpot = new Vector3(-6.5f, 2.3f, 22.2f);
+
+        // Mission 3: lahan kosong luas di barat, antara build_boat_01 (-73.8,33.5)
+        // dan pf_build_crane_02 (-57.6,30.3).
+        private static readonly Vector3 AltarCenter = new Vector3(-68f, 3.8f, 29f);
 
         private const int Mission1Enemies = 4;
         private const int Mission2Enemies = 9;
@@ -111,8 +123,16 @@ namespace BloodSlasher.Mission
 
         private AudioSource _uiSfx;
         private AudioSource _audioRoot;
+        private AudioSource _ambience;      // hujan / pagi cerah (loop)
+        private AudioSource _panicSource;   // teriakan warga Mission 2
 
+        // efek dari Assets/Mission_Asset/Sound Effect (sudah dikonversi ke .ogg
+        // dan disalin ke Resources/Mission supaya bisa dimuat runtime)
         private AudioClip _knock, _help, _crowd, _chime, _sting, _tick, _bossVoice;
+        private AudioClip _doorSlam, _smithScream, _bossRoar, _rainBgm, _sunnyDay, _villagerPanic;
+
+        // suara dialog (TTS) per baris
+        private AudioClip[] _smithVoice, _chiefVoice, _bossLinesVoice;
 
         private void Awake()
         {
@@ -182,8 +202,46 @@ namespace BloodSlasher.Mission
             _tick = Resources.Load<AudioClip>("Mission/quest_tick");
             _bossVoice = Resources.Load<AudioClip>("Mission/boss_voice");
 
+            // --- Sound Effect yang diminta (Assets/Mission_Asset/Sound Effect) ---
+            _doorSlam = Resources.Load<AudioClip>("Mission/door_slam");
+            _smithScream = Resources.Load<AudioClip>("Mission/blacksmith_scream");
+            _bossRoar = Resources.Load<AudioClip>("Mission/final_boss_roar");
+            _rainBgm = Resources.Load<AudioClip>("Mission/rain_bgm");
+            _sunnyDay = Resources.Load<AudioClip>("Mission/sunny_day");
+            _villagerPanic = Resources.Load<AudioClip>("Mission/villager_panic");
+
+            // --- suara dialog (dibuat dengan TTS, satu klip per baris) ---
+            _smithVoice = LoadVoices("smith_", MissionText.BlacksmithLines.Length);
+            _chiefVoice = LoadVoices("chief_", MissionText.ChiefLines.Length);
+            _bossLinesVoice = LoadVoices("boss_", MissionText.BossLines.Length);
+
+            // ambience desa: hujan badai yang sama dengan prologue
+            GameObject amb = new GameObject("MissionAmbience");
+            amb.transform.SetParent(transform, false);
+            _ambience = amb.AddComponent<AudioSource>();
+            _ambience.playOnAwake = false;
+            _ambience.loop = true;
+            _ambience.spatialBlend = 0f;
+            _ambience.volume = 0.45f;
+            _ambience.clip = _rainBgm;
+
             if (_knock == null) Debug.LogWarning("[Mission] knock_door tidak ditemukan di Resources/Mission");
             if (_help == null) Debug.LogWarning("[Mission] help_call tidak ditemukan di Resources/Mission");
+            if (_doorSlam == null) Debug.LogWarning("[Mission] door_slam tidak ditemukan di Resources/Mission");
+            if (_smithScream == null) Debug.LogWarning("[Mission] blacksmith_scream tidak ditemukan di Resources/Mission");
+        }
+
+        /// <summary>Memuat klip suara dialog: Resources/Mission/Voice/&lt;prefix&gt;1..N.</summary>
+        private static AudioClip[] LoadVoices(string prefix, int count)
+        {
+            AudioClip[] clips = new AudioClip[count];
+            for (int i = 0; i < count; i++)
+            {
+                clips[i] = Resources.Load<AudioClip>("Mission/Voice/" + prefix + (i + 1));
+                if (clips[i] == null)
+                    Debug.LogWarning("[Mission] suara dialog hilang: " + "Mission/Voice/" + prefix + (i + 1));
+            }
+            return clips;
         }
 
         /// <summary>Layar hitam milik gameplay (di bawah narasi cerita).</summary>
@@ -354,6 +412,16 @@ namespace BloodSlasher.Mission
             GameObject menu = GameObject.Find("Menu");
             if (menu != null) menu.SetActive(true);
 
+            // kembalikan AudioListener ke kamera menu, kalau tidak menu jadi bisu
+            AudioListener[] listeners = FindObjectsByType<AudioListener>(FindObjectsInactive.Include, FindObjectsSortMode.None);
+            for (int i = 0; i < listeners.Length; i++)
+            {
+                AudioListener l = listeners[i];
+                if (l == null) continue;
+                if (_rig != null && l.gameObject == _rig.gameObject) { l.enabled = false; continue; }
+                l.enabled = true;
+            }
+
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
         }
@@ -398,7 +466,7 @@ namespace BloodSlasher.Mission
 
             SetWeather(storm: true);
             EnterWorldView();
-            ActivatePlayer(SpawnPoint, 8f);   // menghadap gerbang (masuk desa)
+            ActivatePlayer(SpawnPoint, 0f);   // menghadap gerbang (+Z)
 
             ApplyGameplayPerformance(true);
             _gameplayActive = true;
@@ -408,8 +476,21 @@ namespace BloodSlasher.Mission
             if (_hudCanvas != null) _hudCanvas.SetActive(true);
 
             _hud.SetVisible(true);
+            _hud.ClearObjective();               // belum ada kata "misi" sebelum lewat gerbang
             _inventory.SetVisible(true);
+            _inventory.onUseItem = UseItem;      // klik slot = pakai item
+
+            _pause.SetVisible(true);             // ikon pause hanya di dalam gameplay
             _pause.allowToggle = true;
+
+            // hujan badai ikut terdengar di dalam gameplay (bukan cuma di prologue)
+            if (_ambience != null && _rainBgm != null)
+            {
+                _ambience.clip = _rainBgm;
+                _ambience.volume = 0.40f;
+                _ambience.loop = true;
+                _ambience.Play();
+            }
 
             yield return FadeScreen(1f, 0f, 1.2f);
             yield return new WaitForSecondsRealtime(0.4f);
@@ -431,11 +512,13 @@ namespace BloodSlasher.Mission
         private IEnumerator Mission1()
         {
             // --- Misi BARU muncul setelah pemain masuk melewati gerbang ---
+            // Sebelum lewat gerbang layar benar-benar bersih dari kata "misi".
             _lastCheckpoint = SpawnPoint;
             debugStage = "m1-wait-gate";
 
             yield return WaitUntil(() => playerPos.z > GateInnerZ, 240f);
 
+            // begitu melewati gerbang: teks misi muncul BERSAMAAN dengan gedoran pintu
             _hud.SetObjective(MissionText.M1Chapter, MissionText.M1Title, MissionText.M1ObjectiveGo);
             _hud.PulseObjective();
             _hud.SetHint(MissionText.M1Hint);
@@ -443,21 +526,17 @@ namespace BloodSlasher.Mission
             SetMarker(BlacksmithFront);
             debugStage = "m1-objective";
 
-            // --- gedoran pintu rumah di sebelah kanan, lalu SATU teriakan ---
-            yield return new WaitForSecondsRealtime(1.4f);
-
+            // --- gedoran pintu 3x + teriakan blacksmith di baliknya ---
             for (int i = 0; i < 3; i++)
             {
-                PlayWorld(_knock, BlacksmithHouse + Vector3.up * 1.6f, 1f, 40f);
-                yield return new WaitForSecondsRealtime(0.8f);
+                PlayWorld(_doorSlam != null ? _doorSlam : _knock,
+                          BlacksmithHouse + Vector3.up * 1.6f, 1f, 55f);
+                yield return new WaitForSecondsRealtime(0.75f);
             }
 
-            yield return new WaitForSecondsRealtime(0.6f);
+            PlayWorld(_smithScream, BlacksmithHouse + Vector3.up * 1.7f, 0.95f, 50f);
+            yield return new WaitForSecondsRealtime(1.2f);
             debugStage = "m1-knock-done";
-
-            PlayWorld(_help, BlacksmithHouse + Vector3.up * 1.8f, 0.95f, 55f);
-            yield return new WaitForSecondsRealtime(2.2f);
-            debugStage = "m1-help-done";
 
             // --- pemain berjalan ke rumah; blacksmith SUDAH ADA, menunduk ketakutan ---
             GameObject smith = MissionActorFactory.BuildNpcFromPrefab(
@@ -496,15 +575,19 @@ namespace BloodSlasher.Mission
             SpawnPotions(4, BlacksmithFront, 6f, 20f);
             debugStage = "m1-fight";
 
+            // blacksmith menjerit ketakutan selama monster masih hidup
+            Coroutine scream = StartCoroutine(ScreamWhileUnderAttack(smith));
             yield return WaitUntil(() => _aliveEnemies <= 0, 420f);
+            if (scream != null) StopCoroutine(scream);
 
             debugStage = "m1-cleared";
 
             // --- blacksmith BERDIRI TEGAK, lalu kamera ke arahnya ---
             if (fear != null) fear.crouching = false;
-            yield return new WaitForSecondsRealtime(1.1f);
+            yield return new WaitForSecondsRealtime(1.4f);
 
-            smith.GetComponent<NpcActor>().FacePoint(playerPos);
+            NpcActor smithActorLook = smith.GetComponent<NpcActor>();
+            if (smithActorLook != null) smithActorLook.FacePoint(playerPos);
 
             // item melayang di depan blacksmith (batu LowlyPoly + api)
             GameObject stone = MissionActorFactory.BuildFlintstoneFromStone(_stoneTemplate, null, Vector3.zero);
@@ -518,7 +601,7 @@ namespace BloodSlasher.Mission
             // --- dialog + popup "You receive Runic Flintstone" (tetap first person) ---
             NpcActor smithActor = BeginFirstPerson(smith);
             yield return new WaitForSecondsRealtime(0.7f);
-            yield return _dialogue.Play(MissionText.BlacksmithSpeaker, MissionText.BlacksmithLines);
+            yield return _dialogue.Play(MissionText.BlacksmithSpeaker, MissionText.BlacksmithLines, _smithVoice);
             yield return GiveItem(MissionItem.Flintstone, stone);
             if (smithActor != null) { smithActor.speaking = false; smithActor.lookTarget = null; }
             EndFirstPerson();
@@ -530,6 +613,21 @@ namespace BloodSlasher.Mission
             yield return new WaitForSecondsRealtime(2.2f);
         }
 
+        /// <summary>Teriakan blacksmith berulang selama monster masih menyerang.</summary>
+        private IEnumerator ScreamWhileUnderAttack(GameObject smith)
+        {
+            float first = 0.6f;
+            yield return new WaitForSecondsRealtime(first);
+
+            int plays = 0;
+            while (_aliveEnemies > 0 && plays < 6 && smith != null)
+            {
+                PlayWorld(_smithScream, smith.transform.position + Vector3.up * 1.6f, 0.9f, 45f);
+                plays++;
+                yield return new WaitForSecondsRealtime(3.4f);
+            }
+        }
+
         // ==================================================================
         // MISSION 2
         // ==================================================================
@@ -539,20 +637,22 @@ namespace BloodSlasher.Mission
             _hud.SetObjective(MissionText.M2Chapter, MissionText.M2Title, MissionText.M2ObjectiveGo);
             _hud.SetHint(MissionText.M2Hint);
             _hud.PulseObjective();
-            _lastCheckpoint = DocksCenter + new Vector3(0f, 0f, -12f);
+            _lastCheckpoint = DocksCenter + new Vector3(0f, 0f, -8f);
 
             _showDistance = true;
-            SetMarker(DocksCenter + new Vector3(0f, 0f, -3f));
+            SetMarker(DocksCenter);
 
-            // teriakan warga samar, makin keras ketika mendekat
-            AudioSource crowd = PlayWorldLoop(_crowd, DocksCenter + Vector3.up * 2f, 0.55f, 12f, 70f);
+            // teriakan warga yang berlarian ketakutan (loop, makin keras saat mendekat)
+            AudioClip panicClip = _villagerPanic != null ? _villagerPanic : _crowd;
+            _panicSource = PlayWorldLoop(panicClip, DocksCenter + Vector3.up * 2f, 0.60f, 10f, 75f);
 
-            yield return WaitUntil(() => Horiz(playerPos, DocksCenter) < 26f, 240f);
+            yield return WaitUntil(() => Horiz(playerPos, DocksCenter) < 22f, 240f);
 
             ClearMarker();
             _showDistance = false;
 
-            if (crowd != null) StartCoroutine(FadeOutSource(crowd, 1.8f));
+            // warga sudah berlarian sebelum pemain tiba
+            SpawnVillagers(DocksCenter, VillagerCount);
 
             _hud.SetObjectiveText(MissionText.M2ObjectiveFight);
             _hud.PulseObjective();
@@ -560,17 +660,17 @@ namespace BloodSlasher.Mission
 
             SpawnWave(Mission2Enemies, DocksCenter, 6f, 15f, 1f, 12f, 1.05f);
             _hud.SetCounter(0, Mission2Enemies);
-
-            SpawnVillagers(DocksCenter, VillagerCount);
+            debugStage = "m2-fight";
 
             // ramuan healing berserakan di area dermaga
             SpawnPotions(5, DocksCenter, 8f, 24f);
 
             yield return WaitUntil(() => _aliveEnemies <= 0, 600f);
+            debugStage = "m2-cleared";
 
             yield return new WaitForSecondsRealtime(1f);
 
-            // --- warga dan kepala desa berkumpul mengelilingi pemain ---
+            // --- warga dan kepala desa berkumpul di TENGAH DUA JEMBATAN ---
             yield return GatherVillage();
 
             yield return new WaitForSecondsRealtime(0.8f);
@@ -614,32 +714,37 @@ namespace BloodSlasher.Mission
             _hud.ShowTitleCard(MissionText.BossTitleCard, string.Empty, 2.4f);
             yield return new WaitForSecondsRealtime(1.2f);
 
-            if (boss != null && _bossVoice != null)
-                PlayWorld(_bossVoice, boss.transform.position + Vector3.up * 2.4f, 1f, 45f);
+            // --- dialog bos dalam first person (dengan suara) ---
+            NpcActor bossActor = BeginFirstPerson(boss, 2.0f);
+            yield return new WaitForSecondsRealtime(0.8f);
+            yield return _dialogue.Play(MissionText.BossSpeaker, MissionText.BossLines, _bossLinesVoice);
+            if (bossActor != null) { bossActor.speaking = false; bossActor.lookTarget = null; }
 
-            if (boss != null)
-                yield return TalkFirstPerson(boss, MissionText.BossSpeaker, MissionText.BossLines, 1.9f);
+            // --- RAUNGAN BOS + KAMERA BERGETAR, masih dari kamera first person ---
+            // Baru setelah ini kamera dikembalikan ke pemain untuk bertarung.
+            if (boss != null) PlayWorld(_bossRoar, boss.transform.position + Vector3.up * 2.4f, 1f, 60f);
+            if (_rig != null) _rig.Shake(0.42f, 2.0f);
+            debugStage = "m3-boss-roar";
+            yield return new WaitForSecondsRealtime(2.0f);
 
+            EndFirstPerson();
             _bossFight = true;
             debugStage = "m3-dialogue-done";
 
             // --- notifikasi: darah boss kebal, harus pakai kedua pusaka ---
             _hud.SetObjectiveText(MissionText.M3ObjectiveFight);
             _hud.PulseObjective();
-            _hud.SetHint("Tekan E untuk memakai Runic Flintstone + Ancestral Blood Charm");
-            _hud.ShowSubtitle("The King's blood repels steel. Invoke the Runic Flintstone and the Ancestral Blood Charm (press E).", 7.5f);
+            _hud.SetHint("Open the bag (B) — use both relics");
+            _hud.ShowSubtitle(MissionText.NeedRelics, 8f);
 
             if (bossAI != null) bossAI.enabled = true;
 
-            // tunggu pemain memakai kedua pusaka
-            yield return WaitUntil(() => Keyboard.current != null
-                                        && Keyboard.current.eKey.wasPressedThisFrame
-                                        && _inventory.Has(MissionItem.Flintstone)
-                                        && _inventory.Has(MissionItem.BloodCharm), 900f);
+            // tunggu pemain MEMAKAI kedua pusaka dari dalam tas (bukan cuma punya)
+            yield return WaitUntil(() => _flintstoneUsed && _bloodCharmUsed, 900f);
 
             if (bossHealth != null) bossHealth.invulnerabilityDuration = 0.12f;
             _hud.SetHint(string.Empty);
-            _hud.ShowSubtitle("The curse breaks — the Cursed King can be wounded now!", 4.5f);
+            _hud.ShowSubtitle(MissionText.RelicsDone, 5f);
             if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 1f);
             debugStage = "m3-relics";
 
@@ -660,6 +765,31 @@ namespace BloodSlasher.Mission
                 Ending = StoryEnding.Happy;
                 yield return new WaitForSecondsRealtime(1.6f);
                 yield return FadeScreen(0f, 1f, 1.4f);
+            }
+        }
+
+        /// <summary>
+        /// Happy ending: kamera menyusuri dermaga ke arah desa saat matahari
+        /// terbit (cuaca sudah cerah lewat StormNightWeather.SetClearSky(true)).
+        /// </summary>
+        private IEnumerator SunnyMorningPan()
+        {
+            if (_rig == null) yield break;
+
+            Vector3 fromPos = new Vector3(-56f, 9f, 62f);
+            Vector3 toPos = new Vector3(-30f, 14f, 44f);
+            Vector3 look = new Vector3(-8f, 7f, 18f);
+
+            float duration = 9f;
+            float t = 0f;
+            while (t < duration && _rig != null)
+            {
+                t += Time.unscaledDeltaTime;
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
+                Vector3 pos = Vector3.Lerp(fromPos, toPos, k);
+                Quaternion rot = Quaternion.LookRotation((look - pos).normalized, Vector3.up);
+                _rig.SetCinema(pos, rot);
+                yield return null;
             }
         }
 
@@ -727,6 +857,8 @@ namespace BloodSlasher.Mission
             _endingPhase = true;
 
             if (_hudCanvas != null) _hudCanvas.SetActive(false);
+            if (_pause != null) _pause.SetVisible(false);
+            _inventory.SetVisible(false);
             ApplyGameplayPerformance(false);
 
             SetWeather(storm: ending == StoryEnding.Bad);
@@ -736,16 +868,56 @@ namespace BloodSlasher.Mission
             StoryNarrationView narration = FindFirstObjectByType<StoryNarrationView>(FindObjectsInactive.Include);
             if (narration != null) narration.SetStormActive(ending == StoryEnding.Bad);
 
+            // BUG lama: teks ending dari narasi (yang tampil di layar hitam) masih
+            // terlihat, jadi kartu judul ending menabrak teks itu. Sekarang canvas
+            // narasi dibersihkan + disembunyikan SEBELUM kamera pindah ke desa.
+            if (narration != null)
+            {
+                narration.ClearText();
+                if (narration.hintLabel != null) narration.hintLabel.text = string.Empty;
+                narration.SetVisible(false);
+                if (narration.fadeImage != null)
+                {
+                    Color fc = narration.fadeImage.color;
+                    fc.a = 0f;
+                    narration.fadeImage.color = fc;
+                }
+            }
+
+            // ambience gameplay: hujan berhenti, pagi cerah berbunyi (happy ending)
+            if (_ambience != null)
+            {
+                if (ending == StoryEnding.Happy && _sunnyDay != null)
+                {
+                    _ambience.clip = _sunnyDay;
+                    _ambience.loop = true;
+                    _ambience.volume = 0.55f;
+                    _ambience.Play();
+                }
+                else
+                {
+                    _ambience.Stop();
+                }
+            }
+
             // kamera fly-over: dari atas dermaga memandang desa
             if (_rig != null)
             {
-                Vector3 pos = new Vector3(-46f, 26f, 52f);
-                Quaternion rot = Quaternion.LookRotation((new Vector3(-10f, 6f, 0f) - pos).normalized, Vector3.up);
+                Vector3 pos = ending == StoryEnding.Happy
+                    ? new Vector3(-56f, 9f, 62f)          // rendah: menyusuri dermaga pagi
+                    : new Vector3(-46f, 26f, 52f);
+                Vector3 look = ending == StoryEnding.Happy
+                    ? new Vector3(-14f, 7f, 20f)          // ke arah rumah & jembatan
+                    : new Vector3(-10f, 6f, 0f);
+                Quaternion rot = Quaternion.LookRotation((look - pos).normalized, Vector3.up);
                 _rig.SetCinema(pos, rot);
+
+                if (ending == StoryEnding.Happy)
+                    StartCoroutine(SunnyMorningPan());
             }
 
             _hud.SetVisible(true);
-            _hud.SetObjective(string.Empty, string.Empty, string.Empty);
+            _hud.ClearObjective();
             _hud.SetCounter(0, 0);
             _hud.SetHint(string.Empty);
 
@@ -905,6 +1077,8 @@ namespace BloodSlasher.Mission
 
         private int _currentWaveTotal;
         private bool _bossFight;
+        private bool _flintstoneUsed;
+        private bool _bloodCharmUsed;
         private Vector3 _lastCheckpoint = SpawnPoint;
 
         private void OnPlayerDied()
@@ -1043,39 +1217,43 @@ namespace BloodSlasher.Mission
 
         private IEnumerator GatherVillage()
         {
-            // kepala desa muncul di depan pemain (prefab sama dengan blacksmith,
-            // tampilan polos pakai baju coklat)
+            // teriakan panik berhenti: warga berkumpul, bukan lari lagi
+            if (_panicSource != null)
+            {
+                yield return StartCoroutine(FadeOutSource(_panicSource, 2.0f));
+                _panicSource = null;
+            }
+
+            // titik kumpul: TENGAH DUA JEMBATAN DERMAGA
+            // (prop_boardwalk_01 di -21.2,34.8 dan 9.6,28.2 -> titik tengahnya)
+            Vector3 center = Grounded(ChiefSpot);
+
+            // kepala desa berdiri tepat di titik kumpul (prefab sama dengan
+            // blacksmith, tampilan polos pakai baju coklat)
             GameObject chief = MissionActorFactory.BuildNpcFromPrefab(
-                _blacksmithTemplate, MissionActorFactory.NpcLook.Chief, null, Grounded(playerPos));
+                _blacksmithTemplate, MissionActorFactory.NpcLook.Chief, null, center);
             if (chief == null) chief = MissionActorFactory.BuildNpc(NpcKind.Chief, 0);
 
-            Vector3 ahead = playerPos + _player.transform.forward * 3.6f;
-            chief.transform.position = Grounded(ahead);
-            chief.transform.rotation = Quaternion.LookRotation((playerPos - ahead).normalized, Vector3.up);
+            chief.transform.position = center;
+            Vector3 faceDir = playerPos - center;
+            faceDir.y = 0f;
+            if (faceDir.sqrMagnitude > 0.01f)
+                chief.transform.rotation = Quaternion.LookRotation(faceDir.normalized, Vector3.up);
+
             _spawned.Add(chief);
             yield return PopIn(chief.transform);
 
-            // warga (yang tadi lari) membentuk lingkaran mengelilingi pemain & kepala desa
+            // warga (yang tadi lari) berkumpul di sekeliling kepala desa
             List<GameObject> villagers = new List<GameObject>();
             for (int i = 0; i < _villagers.Count; i++)
             {
                 if (_villagers[i] != null) villagers.Add(_villagers[i]);
             }
 
-            int n = Mathf.Max(8, villagers.Count);
-            for (int i = 0; i < villagerTargets.Count; i++)
-            {
-                if (villagerTargets[i] != null && villagers.Count < n)
-                {
-                    villagers.Add(villagerTargets[i]);
-                }
-            }
-
-            // tambahan warga kalau yang lari kurang dari 8
             while (villagers.Count < 8)
             {
                 GameObject v = MissionActorFactory.BuildNpc(NpcKind.Villager, villagers.Count % 4);
-                v.transform.position = Grounded(playerPos + Random.insideUnitSphere * 9f);
+                v.transform.position = Grounded(center + Random.insideUnitSphere * 5f);
                 NpcActor idle = v.GetComponent<NpcActor>();
                 if (idle != null) idle.enabled = false;
                 VillagerRunner runner = v.GetComponent<VillagerRunner>();
@@ -1084,24 +1262,33 @@ namespace BloodSlasher.Mission
                 villagers.Add(v);
             }
 
-            float radius = 5.4f;
+            float radius = 3.8f;
             for (int i = 0; i < villagers.Count; i++)
             {
                 float ang = (Mathf.PI * 2f / villagers.Count) * i;
-                Vector3 p = playerPos + new Vector3(Mathf.Cos(ang) * radius, 0f, Mathf.Sin(ang) * radius);
+                Vector3 p = center + new Vector3(Mathf.Cos(ang) * radius, 0f, Mathf.Sin(ang) * radius);
                 StartCoroutine(WalkTo(villagers[i], Grounded(p), 4.2f));
 
                 VillagerRunner runner = villagers[i].GetComponent<VillagerRunner>();
                 if (runner != null) runner.panic = false;
             }
 
-            // kepala desa sedikit lebih dekat
-            StartCoroutine(WalkTo(chief, Grounded(playerPos + _player.transform.forward * 2.6f), 2.4f));
+            // pemain diarahkan ke titik kumpul
+            _hud.SetHint("Meet the village chief between the docks");
+            _showDistance = true;
+            SetMarker(center);
 
-            yield return new WaitForSecondsRealtime(1.6f);
+            yield return WaitUntil(() => Horiz(playerPos, center) < 9f, 300f);
+
+            ClearMarker();
+            _showDistance = false;
+            _hud.SetHint(string.Empty);
+
+            yield return new WaitForSecondsRealtime(0.6f);
 
             // barang jimat muncul (prefab botol)
             GameObject charm = MissionActorFactory.BuildCharmFromPrefab(charmTemplate, null, Vector3.zero);
+            if (charm == null) charm = MissionActorFactory.BuildBloodCharm(null, Vector3.zero);
             charm.transform.SetParent(null, true);
             charm.transform.position = chief.transform.position + chief.transform.up * 1.4f + chief.transform.forward * 0.8f;
             charm.transform.localScale = Vector3.zero;
@@ -1109,7 +1296,7 @@ namespace BloodSlasher.Mission
 
             NpcActor chiefActor = BeginFirstPerson(chief);
             yield return new WaitForSecondsRealtime(0.7f);
-            yield return _dialogue.Play(MissionText.ChiefSpeaker, MissionText.ChiefLines);
+            yield return _dialogue.Play(MissionText.ChiefSpeaker, MissionText.ChiefLines, _chiefVoice);
             yield return GiveItem(MissionItem.BloodCharm, charm);
             if (chiefActor != null) { chiefActor.speaking = false; chiefActor.lookTarget = null; }
             EndFirstPerson();
@@ -1295,12 +1482,31 @@ namespace BloodSlasher.Mission
                 }
             }
 
-            // minum ramuan dengan Q
-            if (_inventory != null && _inventory.Has(MissionItem.HealingBrew) &&
-                Keyboard.current != null && Keyboard.current.qKey.wasPressedThisFrame)
+            // ---- pakai item: B buka tas, klik slot / angka 1-3, Q untuk ramuan ----
+            if (_inventory != null && Keyboard.current != null)
             {
-                DrinkPotion();
+                if (Keyboard.current.bKey.wasPressedThisFrame || Keyboard.current.tabKey.wasPressedThisFrame)
+                {
+                    _inventory.ToggleSlots();
+                    if (_inventory.SlotsOpen) _hud.SetHint(MissionText.BagUseHint);
+                    if (_uiSfx != null && _tick != null) _uiSfx.PlayOneShot(_tick, 0.5f);
+                }
+
+                if (Keyboard.current.digit1Key.wasPressedThisFrame) UseSlot(0);
+                if (Keyboard.current.digit2Key.wasPressedThisFrame) UseSlot(1);
+                if (Keyboard.current.digit3Key.wasPressedThisFrame) UseSlot(2);
+
+                if (Keyboard.current.qKey.wasPressedThisFrame) UseItem(MissionItem.HealingBrew);
             }
+        }
+
+        /// <summary>Pakai item ke-index dari isi tas (dipanggil tombol 1..3).</summary>
+        private void UseSlot(int index)
+        {
+            if (_inventory == null) return;
+            IReadOnlyList<MissionItem> items = _inventory.Items;
+            if (items == null || index < 0 || index >= items.Count) return;
+            UseItem(items[index]);
         }
 
         private void TakePotion(GameObject prop)
@@ -1319,10 +1525,56 @@ namespace BloodSlasher.Mission
 
         private void DrinkPotion()
         {
-            if (_playerHealth == null) return;
-            if (!_inventory.Remove(MissionItem.HealingBrew)) return;
-            _playerHealth.Heal(60f);
-            if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.5f);
+            UseItem(MissionItem.HealingBrew);
+        }
+
+        /// <summary>
+        /// Pemakaian item dari tas (klik slot / tombol 1-3 / Q).
+        ///   Runic Flintstone  -> bilah pedang menyala (attack speed +25%)
+        ///   Ancestral Blood Charm -> melemahkan kutukan (syarat melukai bos)
+        ///   Healing Potion    -> +60 HP, item habis terpakai
+        /// </summary>
+        public void UseItem(MissionItem item)
+        {
+            if (_inventory == null) return;
+            if (!_inventory.Has(item)) return;
+
+            if (item == MissionItem.HealingBrew)
+            {
+                if (_playerHealth == null) return;
+                if (_playerHealth.CurrentHealth >= _playerHealth.MaxHealth)
+                {
+                    _hud.ShowSubtitle("Your health is already full.", 2.2f);
+                    return;
+                }
+
+                _playerHealth.Heal(60f);
+                _inventory.Remove(MissionItem.HealingBrew);
+                _hud.ShowSubtitle(MissionText.UsePotion, 2.6f);
+                if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.6f);
+                return;
+            }
+
+            if (item == MissionItem.Flintstone)
+            {
+                if (_flintstoneUsed) { _hud.ShowSubtitle("The Runic Flintstone is already burning.", 2.2f); return; }
+
+                _flintstoneUsed = true;
+                if (_midPlayer != null) _midPlayer.AddAttackSpeed(25f);   // bilah lebih panas
+                _hud.ShowSubtitle(MissionText.UseFlintstone, 3.4f);
+                if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.8f);
+                return;
+            }
+
+            if (item == MissionItem.BloodCharm)
+            {
+                if (_bloodCharmUsed) { _hud.ShowSubtitle("The Ancestral Blood Charm is already invoked.", 2.2f); return; }
+
+                _bloodCharmUsed = true;
+                _hud.ShowSubtitle(MissionText.UseCharm, 3.4f);
+                if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.8f);
+                return;
+            }
         }
 
         // ==================================================================
@@ -1577,6 +1829,8 @@ namespace BloodSlasher.Mission
             _gameplayActive = false;
             _endingPhase = false;
             if (_hudCanvas != null) _hudCanvas.SetActive(false);
+            if (_pause != null) _pause.SetVisible(false);
+            if (_ambience != null) _ambience.Stop();
             ApplyGameplayPerformance(false);
 
             if (_uiRoot != null)
@@ -1603,6 +1857,8 @@ namespace BloodSlasher.Mission
             _built = false;
             _bossFight = false;
             _playerDead = false;
+            _flintstoneUsed = false;
+            _bloodCharmUsed = false;
             _potionProps.Clear();
             _showDistance = false;
 

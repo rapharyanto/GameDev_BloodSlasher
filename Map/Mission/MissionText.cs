@@ -27,7 +27,7 @@ namespace BloodSlasher.Mission
 
         public const string M3Chapter = "MISSION III";
         public const string M3Title = "THE FATE OF VALDRIS";
-        public const string M3ObjectiveGo = "Go to the ancient stone altar at the northern edge";
+        public const string M3ObjectiveGo = "Go to the ancient stones on the western shore";
         public const string M3ObjectiveFight = "Defeat the Cursed King";
         public const string M3Hint = "End the endless rain";
 
@@ -56,8 +56,8 @@ namespace BloodSlasher.Mission
         {
             "Thank you, Warrior! Had you arrived a second later, my family would surely be dead.",
             "I saw you cut them down at my door. No one else came. No one else ever does.",
-            "Take this Runic Flintstone. This storm weakens ordinary fire, but this stone will keep the embers of your blade burning —",
-            "and grant you the power to shatter the hardened armor of the monsters gathering at the docks. Go. My family is safe now."
+            "Take this Runic Flintstone. This storm weakens ordinary fire, but this stone will keep the embers of your blade burning.",
+            "It will grant you the power to shatter the hardened armour of the monsters gathering at the docks. Go. My family is safe now."
         };
 
         // ------------------------------------------------------------------
@@ -70,8 +70,8 @@ namespace BloodSlasher.Mission
         {
             "They came out of the water while we slept. We ran until our legs burned, and still they kept coming.",
             "You held the line alone, Blood Slasher. These people will tell that story until the roofs rot.",
-            "But the source of all this chaos lies at the ancient stone altar at the northern edge, where the Cursed King is opening the gates of darkness.",
-            "Take this Ancestral Blood Charm. It is the only ward capable of sealing the curse once the King is weakened. End it — for Valdris."
+            "But the source of all this chaos lies at the ancient stone altar on the western shore. There the Cursed King tears open the gates of darkness.",
+            "Take this Ancestral Blood Charm. It is the only ward that can seal the curse once the King is weakened. End it. For Valdris."
         };
 
         // ------------------------------------------------------------------
@@ -84,9 +84,9 @@ namespace BloodSlasher.Mission
         public static readonly string[] BossLines =
         {
             "At last. The red-masked butcher crawls out of the mud to stand before me.",
-            "I have watched you carve through my children all night — and still you come, sword smoking, eyes full of hope.",
-            "Do you hear it? This rain is not weather. It is a hymn. Every drop a soul that Valdris has already given me.",
-            "And you brought me two more gifts: a flintstone, and a dead man's charm. Keep them. Wear them into the dark.",
+            "I have watched you carve through my children all night. And still you come, sword smoking, eyes full of hope.",
+            "Do you hear it? This rain is not weather. It is a hymn. Every drop, a soul that Valdris has already given me.",
+            "And you brought me two more gifts. A flintstone, and a dead man's charm. Keep them. Wear them into the dark.",
             "I want the lake to remember the shape of the warrior who almost mattered."
         };
 
@@ -102,6 +102,7 @@ namespace BloodSlasher.Mission
         // Pause menu
         public const string PauseTitle = "PAUSED";
         public const string PauseResume = "RESUME";
+        public const string PauseSettings = "SETTINGS";
         public const string PauseVolume = "Volume";
         public const string PauseBrightness = "Brightness";
         public const string PauseBack = "BACK TO MAIN MENU";
@@ -114,5 +115,20 @@ namespace BloodSlasher.Mission
 
         // Hint untuk pick up potion
         public const string PotionPrompt = "Press  E  to take the Healing Potion";
+
+        // ------------------------------------------------------------------
+        // Pemakaian item (tas)
+        // ------------------------------------------------------------------
+
+        public const string BagPrompt = "Press  B  to open the backpack";
+        public const string BagUseHint = "Click an item in the bag — or press 1 / 2 / 3 — to use it";
+
+        public const string UseFlintstone = "You strike the Runic Flintstone. Fire crawls along the blade (+25% attack speed).";
+        public const string UseCharm = "You invoke the Ancestral Blood Charm. The curse loosens its grip on you.";
+        public const string UsePotion = "You drink the Healing Potion. +60 health.";
+        public const string UsePotionNone = "You have no Healing Potion left.";
+
+        public const string NeedRelics = "The King's blood repels steel. Open the bag (B) and use the Runic Flintstone, then the Ancestral Blood Charm.";
+        public const string RelicsDone = "The curse breaks — the Cursed King can be wounded now!";
     }
 }

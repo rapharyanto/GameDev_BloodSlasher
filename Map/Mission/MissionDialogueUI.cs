@@ -120,19 +120,62 @@ namespace BloodSlasher.Mission
 
         public IEnumerator Play(string speaker, string[] lines)
         {
+            yield return Play(speaker, lines, null);
+        }
+
+        /// <summary>
+        /// Menampilkan dialog sekaligus memutar suara pembicara.
+        /// voices[i] diputar bersamaan dengan baris ke-i; kalau klipnya null,
+        /// baris itu hanya teks (tidak ada suara).
+        /// </summary>
+        public IEnumerator Play(string speaker, string[] lines, AudioClip[] voices)
+        {
             if (lines == null || lines.Length == 0) yield break;
+
+            if (_voice == null)
+            {
+                _voice = gameObject.GetComponent<AudioSource>();
+                if (_voice == null) _voice = gameObject.AddComponent<AudioSource>();
+                _voice.playOnAwake = false;
+                _voice.spatialBlend = 0f;
+                _voice.volume = 1f;
+                _voice.loop = false;
+            }
 
             SetVisible(true);
             if (_speaker != null) _speaker.text = speaker ?? string.Empty;
 
             for (int i = 0; i < lines.Length; i++)
             {
+                AudioClip clip = (voices != null && i < voices.Length) ? voices[i] : null;
+                float voiceStart = Time.unscaledTime;
+
+                // PlayOneShot: selalu berbunyi walau AudioSource baru dibuat /
+                // baru diaktifkan, dan tidak saling mematikan antarbaris.
+                if (clip != null) _voice.PlayOneShot(clip, 1f);
+
                 yield return TypeLine(lines[i]);
+
+                // tunggu narasi suara selesai supaya baris tidak terpotong
+                // (dihitung dari waktu, bukan dari isPlaying)
+                if (clip != null)
+                {
+                    float target = clip.length;
+                    while (Time.unscaledTime - voiceStart < target)
+                    {
+                        if (_advanceRequested) { _voice.Stop(); break; }
+                        yield return null;
+                    }
+                }
+
                 yield return WaitForAdvance();
             }
 
+            if (_voice != null) _voice.Stop();
             SetVisible(false);
         }
+
+        private AudioSource _voice;
 
         private IEnumerator TypeLine(string line)
         {

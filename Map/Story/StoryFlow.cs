@@ -126,14 +126,15 @@ namespace BloodSlasher.Story
             if (!skipToMission)
             {
                 yield return PlayChapter(StoryText.PrologueChapter, StoryText.PrologueTitle,
-                                         null, StoryText.Prologue, 0.55f);
+                                         null, StoryText.Prologue, 0.55f, 0.93f);
             }
 
             // ---------------- MISSION 1 (narasi bab) ----------------
+            // Layar TIDAK lagi hitam di sini: blackout hanya milik prologue.
             if (!skipToMission || startMission <= 1)
             {
                 yield return PlayChapter(StoryText.Mission1Chapter, StoryText.Mission1Title,
-                                         null, new[] { StoryText.Mission1Intro }, 0.55f);
+                                         null, new[] { StoryText.Mission1Intro }, 0.55f, 0.25f);
             }
 
             bool gameplay = enableGameplay && missionDirector != null;
@@ -149,14 +150,14 @@ namespace BloodSlasher.Story
                 if (!skipToMission || startMission <= 2)
                 {
                     yield return PlayChapter(StoryText.Mission2Chapter, StoryText.Mission2Title,
-                                             null, new[] { StoryText.Mission2Intro }, 0.55f);
+                                             null, new[] { StoryText.Mission2Intro }, 0.55f, 0.25f);
                     yield return PlayDialogue(StoryText.Mission2Speaker, StoryText.Mission2Reward);
                 }
 
                 if (!skipToMission || startMission <= 3)
                 {
                     yield return PlayChapter(StoryText.Mission3Chapter, StoryText.Mission3Title,
-                                             null, new[] { StoryText.Mission3Intro }, 0.55f);
+                                             null, new[] { StoryText.Mission3Intro }, 0.55f, 0.25f);
                 }
 
                 StoryEnding textEnding = forceEnding ? forcedEnding : StoryEnding.Happy;
@@ -200,11 +201,13 @@ namespace BloodSlasher.Story
 
         /// <summary>Judul bab + beberapa paragraf narasi.</summary>
         private IEnumerator PlayChapter(string chapter, string title, string speaker,
-                                        string[] paragraphs, float fadeFromBlack)
+                                        string[] paragraphs, float fadeFromBlack, float dimAfter = 0.86f)
         {
-            // dari hitam pekat -> sedikit lebih terang supaya teks terbaca
+            // dari hitam pekat -> sesuai kebutuhan bab:
+            //   prologue  : hampir hitam (0.93) — memang layar gelap
+            //   misi 1-3  : tipis (0.25) supaya desa tetap terlihat di belakang teks
             if (view.fadeImage != null)
-                yield return view.FadeTo(0.86f, fadeFromBlack);
+                yield return view.FadeTo(dimAfter, fadeFromBlack);
 
             for (int p = 0; p < paragraphs.Length; p++)
             {

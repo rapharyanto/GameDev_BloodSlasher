@@ -15,9 +15,79 @@ namespace BloodSlasher.Mission
     /// referensi gambar supaya tetap terbaca sebagai karakter yang dimaksud.
     /// </summary>
     /// <summary>
+    /// Pose dasar NPC: lengan DITURUNKAN dan badan tegak.
+    ///
+    /// Prefab armor Polytope di scene ini tidak punya Animator Controller
+    /// (runtimeAnimatorController = null), jadi rig-nya berhenti di pose
+    /// default dengan kedua tangan terangkat. Tidak ada animasi yang akan
+    /// memperbaikinya, jadi pose dasarnya dirakit di sini: putar tulang
+    /// upper-arm sampai lengan bawah mengarah ke bawah, lalu luruskan
+    /// lengan bawah dan tangan.
+    /// </summary>
+    public static class NpcRig
+    {
+        public static void LowerArms(GameObject go)
+        {
+            if (go == null) return;
+
+            Animator anim = go.GetComponentInChildren<Animator>(true);
+            if (anim == null || !anim.isHuman) return;
+
+            LowerArm(anim, HumanBodyBones.LeftUpperArm, HumanBodyBones.LeftLowerArm,
+                     HumanBodyBones.LeftHand, new Vector3(-0.26f, -1f, 0.04f));
+            LowerArm(anim, HumanBodyBones.RightUpperArm, HumanBodyBones.RightLowerArm,
+                     HumanBodyBones.RightHand, new Vector3(0.26f, -1f, 0.04f));
+        }
+
+        private static void LowerArm(Animator anim, HumanBodyBones upper, HumanBodyBones lower,
+                                     HumanBodyBones hand, Vector3 localDir)
+        {
+            Transform u = anim.GetBoneTransform(upper);
+            Transform l = anim.GetBoneTransform(lower);
+            if (u == null || l == null) return;
+
+            // arah yang diinginkan, dalam ruang dunia (relatif ke badan karakter)
+            Vector3 want = anim.transform.TransformDirection(localDir.normalized);
+
+            Vector3 dir = l.position - u.position;
+            if (dir.sqrMagnitude > 0.0001f)
+            {
+                Quaternion rot = Quaternion.FromToRotation(dir.normalized, want);
+                u.rotation = rot * u.rotation;
+            }
+
+            // luruskan lengan bawah supaya tidak terlipat
+            Transform h = anim.GetBoneTransform(hand);
+            if (h != null)
+            {
+                Vector3 dir2 = h.position - l.position;
+                if (dir2.sqrMagnitude > 0.0001f)
+                {
+                    Quaternion rot2 = Quaternion.FromToRotation(dir2.normalized, want);
+                    l.rotation = rot2 * l.rotation;
+                }
+            }
+        }
+    }
+
+    /// <summary>Pose diam untuk NPC tanpa animator (blacksmith & kepala desa).</summary>
+    public class NpcPose : MonoBehaviour
+    {
+        private void Start()
+        {
+            NpcRig.LowerArms(gameObject);
+        }
+    }
+
+    /// <summary>
     /// Pose "menunduk ketakutan" untuk NPC (blacksmith sebelum diselamatkan).
     /// Tidak butuh Animator: badan dimiringkan ke depan, direndahkan, dan
     /// tangannya diangkat menutupi kepala. Di-transisi halus saat berdiri.
+    ///
+    /// Penting: pose lengan DASAR (turun ke samping badan) dirakit lebih dulu,
+    /// lalu ketakutan ditambahkan di atasnya — jadi ketika `crouching` dimatikan
+    /// blacksmith benar-benar berdiri tegak dengan tangan di bawah, bukan
+    /// kembali ke pose default rig yang kedua tangannya terangkat.
     /// </summary>
     public class FearPose : MonoBehaviour
     {
@@ -25,6 +95,7 @@ namespace BloodSlasher.Mission
         public float crouchTilt = 26f;      // derajat miring ke depan
         public float crouchDrop = 0.42f;    // turun (meter)
         public float speed = 5f;
+        public float tremble = 1.2f;        // getar kecil saat ketakutan
 
         private float _blend;               // 0 = tegak, 1 = menunduk
         private Transform[] _arms;
@@ -34,10 +105,16 @@ namespace BloodSlasher.Mission
 
         private void Start()
         {
+            // NpcPose tidak boleh ikut menggerakkan tulang yang sama.
+            NpcPose pose = GetComponent<NpcPose>();
+            if (pose != null) pose.enabled = false;
+
+            // pose dasar dulu: tangan turun, lalu disimpan sebagai "rest"
+            NpcRig.LowerArms(gameObject);
+
             _baseLocal = transform.localPosition;
             _baseRot = transform.localRotation;
 
-            // lengan: rotasi tambahan supaya terlihat menutup kepala
             var anim = GetComponentInChildren<Animator>();
             if (anim != null && anim.isHuman)
             {
@@ -49,6 +126,8 @@ namespace BloodSlasher.Mission
                     _armRest = new[] { l.localRotation, r.localRotation };
                 }
             }
+
+            _blend = crouching ? 1f : 0f;   // langsung di pose yang benar
         }
 
         private void Update()
@@ -56,7 +135,9 @@ namespace BloodSlasher.Mission
             float target = crouching ? 1f : 0f;
             _blend = Mathf.MoveTowards(_blend, target, Time.unscaledDeltaTime * speed);
 
-            transform.localRotation = _baseRot * Quaternion.Euler(crouchTilt * _blend, 0f, 0f);
+            float shake = crouching ? Mathf.Sin(Time.time * 22f) * tremble * _blend : 0f;
+
+            transform.localRotation = _baseRot * Quaternion.Euler(crouchTilt * _blend + shake * 0.4f, shake, 0f);
             transform.localPosition = _baseLocal + Vector3.down * (crouchDrop * _blend);
 
             if (_arms != null)
@@ -103,6 +184,68 @@ namespace BloodSlasher.Mission
 
             MatCache[key] = m;
             return m;
+        }
+
+        /// <summary>
+        /// Aset dari Asset Store kadang masih memakai shader Built-in
+        /// ("Standard"), yang di URP dirender MAGENTA. Helper ini menyalin
+        /// material ke Universal Render Pipeline/Lit dengan tekstur + warna +
+        /// mode transparansi yang sama, jadi warnanya kembali normal.
+        /// </summary>
+        public static void EnsureUrpMaterials(GameObject go)
+        {
+            if (go == null) return;
+
+            Shader urp = Shader.Find("Universal Render Pipeline/Lit");
+            if (urp == null) return;
+
+            Renderer[] rs = go.GetComponentsInChildren<Renderer>(true);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                Renderer r = rs[i];
+                if (r == null) continue;
+
+                Material src = r.sharedMaterial;
+                if (src == null || src.shader == null) continue;
+
+                string sn = src.shader.name;
+                if (sn.IndexOf("Universal Render Pipeline") >= 0) continue;   // sudah URP
+                if (sn.IndexOf("Polytope") >= 0) continue;                    // sudah URP (pack)
+                if (sn.IndexOf("Sprites") >= 0) continue;
+                if (sn.IndexOf("Particles") >= 0) continue;
+                if (sn.IndexOf("Skybox") >= 0) continue;
+
+                Material m = new Material(src);
+                m.name = src.name + "_URP";
+                m.shader = urp;
+
+                Texture tex = src.HasProperty("_MainTex") ? src.GetTexture("_MainTex") : null;
+                if (tex != null && m.HasProperty("_BaseMap")) m.SetTexture("_BaseMap", tex);
+
+                Color col = src.HasProperty("_Color") ? src.GetColor("_Color") : Color.white;
+                if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", col);
+
+                float gloss = src.HasProperty("_Glossiness") ? src.GetFloat("_Glossiness") : 0.25f;
+                if (m.HasProperty("_Smoothness")) m.SetFloat("_Smoothness", gloss);
+                if (m.HasProperty("_Metallic")) m.SetFloat("_Metallic", 0f);
+
+                // mode transparansi/cutout dari shader Standard ikut dipindahkan
+                float mode = src.HasProperty("_Mode") ? src.GetFloat("_Mode") : 0f;
+                bool transparent = mode >= 2f && mode <= 3f;
+                if (transparent)
+                {
+                    m.SetOverrideTag("RenderType", "Transparent");
+                    if (m.HasProperty("_Surface")) m.SetFloat("_Surface", 1f);
+                    if (m.HasProperty("_Blend")) m.SetFloat("_Blend", 0f);
+                    m.SetInt("_SrcBlend", (int)UnityEngine.Rendering.BlendMode.SrcAlpha);
+                    m.SetInt("_DstBlend", (int)UnityEngine.Rendering.BlendMode.OneMinusSrcAlpha);
+                    m.SetInt("_ZWrite", 0);
+                    m.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+                    m.renderQueue = (int)UnityEngine.Rendering.RenderQueue.Transparent;
+                }
+
+                r.sharedMaterial = m;
+            }
         }
 
         private static GameObject Part(PrimitiveType type, Transform parent, string name,
@@ -414,6 +557,10 @@ namespace BloodSlasher.Mission
             if (actor == null) actor = go.AddComponent<NpcActor>();
             actor.root = go.transform;
 
+            // Tangan diturunkan (pose tegak) + material dijamin URP (bukan pink)
+            if (go.GetComponent<NpcPose>() == null) go.AddComponent<NpcPose>();
+            EnsureUrpMaterials(go);
+
             return go;
         }
 
@@ -441,6 +588,7 @@ namespace BloodSlasher.Mission
             actor.root = go.transform;
 
             if (go.GetComponent<VillagerRunner>() == null) go.AddComponent<VillagerRunner>();
+            EnsureUrpMaterials(go);
 
             return go;
         }
@@ -496,9 +644,10 @@ namespace BloodSlasher.Mission
             }
 
             stone.transform.localScale *= scale;
+            EnsureUrpMaterials(stone);
 
             // efek api + cahaya hangat
-            MakeFire(root.transform, Vector3.zero, 0.30f, 30f);
+            MakeFire(root.transform, Vector3.zero, 0.26f, 60f);
 
             GameObject glowGo = new GameObject("Glow");
             glowGo.transform.SetParent(root.transform, false);
@@ -641,6 +790,9 @@ namespace BloodSlasher.Mission
             float h = MeasureHeight(model);
             float f = (h > 0.05f && h < 6f) ? (scale / h) : 1f;
             model.transform.localScale *= Mathf.Clamp(f, 0.05f, 20f);
+
+            // material botol dari Asset Store masih shader Built-in -> magenta
+            EnsureUrpMaterials(model);
 
             // buang collider bawaan supaya tidak menabrak pemain
             foreach (Collider c in model.GetComponentsInChildren<Collider>(true))

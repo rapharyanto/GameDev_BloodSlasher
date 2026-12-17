@@ -19,9 +19,55 @@ namespace BloodSlasher.Mission
         // Cache supaya tidak menggambar ulang setiap kali UI di-refresh.
         private static Sprite _flintstone, _charm, _potion, _backpack, _pause, _emptySlot;
 
-        public static Sprite Flintstone { get { if (_flintstone == null) _flintstone = BuildFlintstone(); return _flintstone; } }
-        public static Sprite BloodCharm { get { if (_charm == null) _charm = BuildCharm(); return _charm; } }
-        public static Sprite Potion { get { if (_potion == null) _potion = BuildPotion(); return _potion; } }
+        // Ikon yang dibuat dari prefab ASLI (Resources/Mission/Icon/*.png),
+        // supaya popup "YOU RECEIVE ..." menampilkan aset yang sama dengan
+        // yang muncul di dunia. Kalau gambarnya belum ada, ikon gambar-tangan
+        // di bawah tetap dipakai sebagai cadangan.
+        private static Sprite _assetFlintstone, _assetCharm, _assetPotion;
+        private static bool _assetFlintstoneTried, _assetCharmTried, _assetPotionTried;
+
+        private static Sprite LoadAssetIcon(string id, ref bool tried, ref Sprite cache)
+        {
+            if (cache != null) return cache;
+            if (tried) return null;
+            tried = true;
+            cache = Resources.Load<Sprite>("Mission/Icon/" + id);
+            return cache;
+        }
+
+        public static Sprite Flintstone
+        {
+            get
+            {
+                Sprite s = LoadAssetIcon("runic_flintstone", ref _assetFlintstoneTried, ref _assetFlintstone);
+                if (s != null) return s;
+                if (_flintstone == null) _flintstone = BuildFlintstone();
+                return _flintstone;
+            }
+        }
+
+        public static Sprite BloodCharm
+        {
+            get
+            {
+                Sprite s = LoadAssetIcon("ancestral_charm", ref _assetCharmTried, ref _assetCharm);
+                if (s != null) return s;
+                if (_charm == null) _charm = BuildCharm();
+                return _charm;
+            }
+        }
+
+        public static Sprite Potion
+        {
+            get
+            {
+                Sprite s = LoadAssetIcon("healing_potion", ref _assetPotionTried, ref _assetPotion);
+                if (s != null) return s;
+                if (_potion == null) _potion = BuildPotion();
+                return _potion;
+            }
+        }
+
         public static Sprite Backpack { get { if (_backpack == null) _backpack = BuildBackpack(); return _backpack; } }
         public static Sprite PauseIcon { get { if (_pause == null) _pause = BuildPause(); return _pause; } }
         public static Sprite EmptySlot { get { if (_emptySlot == null) _emptySlot = BuildEmptySlot(); return _emptySlot; } }

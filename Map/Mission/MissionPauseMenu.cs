@@ -22,9 +22,12 @@ namespace BloodSlasher.Mission
         private GameObject _panel;
         private CanvasGroup _panelGroup;
         private Slider _volumeSlider;
+        private GameObject _button;
+        private GameObject _settingsRows;
 
         private bool _open;
         private bool _built;
+        private float _savedTimeScale = 1f;
 
         /// <summary>Kalau false, tombol ESC diabaikan (mis. saat dialog berjalan).</summary>
         public bool allowToggle = true;
@@ -57,6 +60,10 @@ namespace BloodSlasher.Mission
         {
             GameObject go = new GameObject("PauseButton", typeof(RectTransform));
             go.transform.SetParent(_canvas.transform, false);
+            _button = go;
+            // Tombol ini HANYA milik gameplay: di main menu ikon tiga garis
+            // (yang dikira "logo menu") tidak boleh muncul.
+            go.SetActive(false);
 
             // Disamakan dengan logo tas: kolom kanan yang sama, ukuran 96 px,
             // latar gelap tipis + outline senada supaya terlihat satu set.
@@ -129,32 +136,46 @@ namespace BloodSlasher.Mission
                                                       StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), Close);
             StoryUiStyle.Center(resume.rectTransform, new Vector2(0f, 230f), new Vector2(700f, 80f));
 
-            // ---- VOLUME ----
-            Text volLabel = StoryUiStyle.MakeText(_panel.transform, "VolumeLabel", MissionText.PauseVolume, 36,
-                                                  StoryUiStyle.Gold, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(volLabel.rectTransform, new Vector2(0f, 110f), new Vector2(700f, 50f));
+            // ---- SETTINGS (teks saja, seperti di main menu) ----
+            // Saat dipencet, bar Volume + Brightness muncul di bawahnya.
+            Text settingsBtn = StoryUiStyle.MakeTextButton(_panel.transform, "SettingsBtn", MissionText.PauseSettings, 44,
+                                                           StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), ToggleSettings);
+            StoryUiStyle.Center(settingsBtn.rectTransform, new Vector2(0f, 135f), new Vector2(700f, 66f));
 
-            _volumeSlider = MakeSlider(_panel.transform, new Vector2(0f, 45f), "VolumeSlider");
+            // wadah bar setting: disembunyikan sampai SETTINGS dipencet
+            _settingsRows = new GameObject("SettingsRows", typeof(RectTransform));
+            _settingsRows.transform.SetParent(_panel.transform, false);
+            RectTransform srt = _settingsRows.GetComponent<RectTransform>();
+            StoryUiStyle.Center(srt, Vector2.zero, new Vector2(960f, 260f));
+
+            // ---- VOLUME ----
+            Text volLabel = StoryUiStyle.MakeText(_settingsRows.transform, "VolumeLabel", MissionText.PauseVolume, 34,
+                                                  StoryUiStyle.Gold, TextAnchor.MiddleCenter);
+            StoryUiStyle.Center(volLabel.rectTransform, new Vector2(0f, 60f), new Vector2(700f, 46f));
+
+            _volumeSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, 12f), "VolumeSlider");
             _volumeSlider.value = AudioListener.volume;
             _volumeSlider.onValueChanged.AddListener(SetVolume);
 
             // ---- BRIGHTNESS ----
-            Text brightLabel = StoryUiStyle.MakeText(_panel.transform, "BrightnessLabel", MissionText.PauseBrightness, 36,
+            Text brightLabel = StoryUiStyle.MakeText(_settingsRows.transform, "BrightnessLabel", MissionText.PauseBrightness, 34,
                                                      StoryUiStyle.Gold, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(brightLabel.rectTransform, new Vector2(0f, -30f), new Vector2(700f, 50f));
+            StoryUiStyle.Center(brightLabel.rectTransform, new Vector2(0f, -50f), new Vector2(700f, 46f));
 
-            _brightnessSlider = MakeSlider(_panel.transform, new Vector2(0f, -95f), "BrightnessSlider");
+            _brightnessSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, -98f), "BrightnessSlider");
             _brightnessSlider.value = savedBright;
             _brightnessSlider.onValueChanged.AddListener(SetBrightness);
 
+            _settingsRows.SetActive(false);
+
             // BACK TO MAIN MENU
-            Text back = StoryUiStyle.MakeTextButton(_panel.transform, "BackToMenu", MissionText.PauseBack, 44,
+            Text back = StoryUiStyle.MakeTextButton(_panel.transform, "BackToMenu", MissionText.PauseBack, 42,
                                                     StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), BackToMainMenu);
-            StoryUiStyle.Center(back.rectTransform, new Vector2(0f, -205f), new Vector2(900f, 70f));
+            StoryUiStyle.Center(back.rectTransform, new Vector2(0f, -230f), new Vector2(900f, 70f));
 
             Text hint = StoryUiStyle.MakeText(_panel.transform, "Hint", "ESC  TO  RESUME", 24,
                                               StoryUiStyle.CreamDim, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(hint.rectTransform, new Vector2(0f, -310f), new Vector2(700f, 40f));
+            StoryUiStyle.Center(hint.rectTransform, new Vector2(0f, -330f), new Vector2(700f, 40f));
 
             _panel.SetActive(false);
             _panelGroup.alpha = 0f;
@@ -241,6 +262,24 @@ namespace BloodSlasher.Mission
             if (_open) Close(); else Open();
         }
 
+        /// <summary>Buka/tutup bar Volume + Brightness di dalam menu pause.</summary>
+        public void ToggleSettings()
+        {
+            if (_settingsRows == null) return;
+            PlayClick();
+            _settingsRows.SetActive(!_settingsRows.activeSelf);
+        }
+
+        /// <summary>
+        /// Tampilkan / sembunyikan ikon pause (tiga garis) di kolom kanan.
+        /// Di main menu ikon ini tidak boleh muncul.
+        /// </summary>
+        public void SetVisible(bool visible)
+        {
+            if (_button != null) _button.SetActive(visible);
+            if (!visible && _open) Close();
+        }
+
         public void Open()
         {
             if (_open || _panel == null) return;
@@ -250,7 +289,10 @@ namespace BloodSlasher.Mission
             if (_volumeSlider != null) _volumeSlider.SetValueWithoutNotify(AudioListener.volume);
 
             _panel.SetActive(true);
+            _savedTimeScale = Time.timeScale > 0.0001f ? Time.timeScale : 1f;
             Time.timeScale = 0f;
+            // Kursor TIDAK dikunci: dengan Locked kursor hilang dan tombol menu
+            // tidak bisa diklik sama sekali (gejala "game-nya seperti pause").
             Cursor.lockState = CursorLockMode.None;
             Cursor.visible = true;
 
@@ -265,9 +307,10 @@ namespace BloodSlasher.Mission
             _open = false;
             PlayClick();
 
-            Time.timeScale = 1f;
-            Cursor.lockState = CursorLockMode.Locked;
-            Cursor.visible = false;
+            Time.timeScale = _savedTimeScale > 0.0001f ? _savedTimeScale : 1f;
+            // kursor tetap terlihat & bebas: mouse-look memakai delta, bukan lock
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
 
             StopAllCoroutines();
             StartCoroutine(Fade(1f, 0f, 0.14f, true));

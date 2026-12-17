@@ -192,8 +192,12 @@ public class MID_Player : MonoBehaviour
         yield return new WaitForSeconds(actualDelay);
 
         // 2. Jika saat animasi selesai karakter masih melayang di udara, tunggu sampai mendarat di tanah
-        while (!_isGrounded)
+        //    (dibatasi 3 detik: kalau deteksi tanah gagal, input TIDAK boleh terkunci selamanya —
+        //    dulu di sinilah pemain melaporkan "game seperti pause setiap kali klik")
+        float airWait = 0f;
+        while (!_isGrounded && airWait < 3f)
         {
+            airWait += Time.unscaledDeltaTime;
             yield return null;
         }
 
@@ -241,7 +245,14 @@ public class MID_Player : MonoBehaviour
     private void CheckGrounded()
     {
         Vector3 origin = transform.position + Vector3.up * 0.1f;
-        _isGrounded = Physics.Raycast(origin, Vector3.down, groundCheckDistance, groundLayer);
+
+        // groundLayer kosong (Nothing) akan membuat raycast tidak pernah kena
+        // apa pun -> karakter dianggap selalu di udara -> setiap klik menjadi
+        // serangan udara dan input terkunci. Pakai "semua layer" sebagai
+        // cadangan, dan jangan hitung trigger.
+        int mask = groundLayer == 0 ? ~0 : groundLayer.value;
+        _isGrounded = Physics.Raycast(origin, Vector3.down, groundCheckDistance, mask,
+                                      QueryTriggerInteraction.Ignore);
 
         // Buka kunci air attack HANYA ketika kaki karakter sudah menyentuh tanah kembali
         if (_isGrounded)

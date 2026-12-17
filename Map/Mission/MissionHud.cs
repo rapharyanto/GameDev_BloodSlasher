@@ -100,17 +100,17 @@ namespace BloodSlasher.Mission
             _objectivePanel.transform.SetParent(_canvas.transform, false);
 
             RectTransform rt = _objectivePanel.GetComponent<RectTransform>();
-            // Pojok KANAN ATAS (sesuai alur peta)
-            StoryUiStyle.Place(rt, new Vector2(1f, 1f), new Vector2(-44f, -40f), new Vector2(520f, 210f));
+            // Pojok KIRI ATAS (permintaan: font misi di kiri, bukan kanan)
+            StoryUiStyle.Place(rt, new Vector2(0f, 1f), new Vector2(44f, -40f), new Vector2(520f, 210f));
 
-            // garis merah di sisi kanan sebagai penanda misi aktif
+            // garis merah di sisi kiri sebagai penanda misi aktif
             GameObject accent = new GameObject("Accent", typeof(RectTransform));
             accent.transform.SetParent(_objectivePanel.transform, false);
             RectTransform art = accent.GetComponent<RectTransform>();
-            art.anchorMin = new Vector2(1f, 1f);
-            art.anchorMax = new Vector2(1f, 1f);
-            art.pivot = new Vector2(1f, 1f);
-            art.anchoredPosition = new Vector2(0f, 0f);
+            art.anchorMin = new Vector2(0f, 1f);
+            art.anchorMax = new Vector2(0f, 1f);
+            art.pivot = new Vector2(0f, 1f);
+            art.anchoredPosition = new Vector2(-26f, 0f);
             art.sizeDelta = new Vector2(4f, 168f);
             _accent = accent.AddComponent<Image>();
             _accent.color = new Color(0.75f, 0.22f, 0.20f, 0.95f);
@@ -141,6 +141,10 @@ namespace BloodSlasher.Mission
 
             _hintLabel = MakeLeft("Hint", 22, new Color(0.90f, 0.80f, 0.62f, 0.75f), 0f, -208f, 470f, 26f);
             _hintLabel.text = string.Empty;
+
+            // Panel misi baru muncul setelah pemain benar-benar masuk gerbang
+            // (sebelum itu tidak ada satu kata pun tentang misi di layar).
+            _objectivePanel.SetActive(false);
         }
 
         private Text MakeLeft(string name, int size, Color color, float x, float y, float w, float h)
@@ -273,9 +277,13 @@ namespace BloodSlasher.Mission
         public void PulseObjective()
         {
             if (_accent == null) return;
-            StopCoroutine("PulseAccent");
-            StartCoroutine(PulseAccent());
+            // StopCoroutine(string) tidak boleh dipakai: kalau namanya meleset,
+            // coroutine lama terus menumpuk. Simpan handle-nya.
+            if (_pulseRoutine != null) StopCoroutine(_pulseRoutine);
+            _pulseRoutine = StartCoroutine(PulseAccent());
         }
+
+        private Coroutine _pulseRoutine;
 
         private float _lastHintValue = -1f;
         private Color _accentBase = new Color(0.75f, 0.22f, 0.20f, 0.95f);
@@ -291,6 +299,18 @@ namespace BloodSlasher.Mission
                 yield return null;
             }
             _accent.color = new Color(0.75f, 0.22f, 0.20f, 0.95f);
+            _pulseRoutine = null;
+        }
+
+        /// <summary>Sembunyikan panel misi sepenuhnya (dipakai sebelum masuk gerbang).</summary>
+        public void ClearObjective()
+        {
+            if (_chapterLabel != null) _chapterLabel.text = string.Empty;
+            if (_titleLabel != null) _titleLabel.text = string.Empty;
+            if (_objectiveLabel != null) _objectiveLabel.text = string.Empty;
+            if (_counterLabel != null) _counterLabel.text = string.Empty;
+            if (_hintLabel != null) _hintLabel.text = string.Empty;
+            if (_objectivePanel != null) _objectivePanel.SetActive(false);
         }
 
         public void SetHealth(float current, float max)
