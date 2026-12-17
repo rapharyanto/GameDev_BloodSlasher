@@ -123,18 +123,13 @@ namespace BloodSlasher.Story
             yield return null;
 
             // ---------------- PROLOGUE ----------------
+            // Hanya prologue yang tampil di layar hitam. Mission 1 TIDAK lagi
+            // dinarasikan di sini: pemain baru tahu ada misi ketika sudah
+            // melewati gerbang desa (HUD mission muncul di scene gameplay).
             if (!skipToMission)
             {
                 yield return PlayChapter(StoryText.PrologueChapter, StoryText.PrologueTitle,
                                          null, StoryText.Prologue, 0.55f, 0.93f);
-            }
-
-            // ---------------- MISSION 1 (narasi bab) ----------------
-            // Layar TIDAK lagi hitam di sini: blackout hanya milik prologue.
-            if (!skipToMission || startMission <= 1)
-            {
-                yield return PlayChapter(StoryText.Mission1Chapter, StoryText.Mission1Title,
-                                         null, new[] { StoryText.Mission1Intro }, 0.55f, 0.25f);
             }
 
             bool gameplay = enableGameplay && missionDirector != null;

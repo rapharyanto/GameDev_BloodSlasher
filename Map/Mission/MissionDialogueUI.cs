@@ -54,18 +54,9 @@ namespace BloodSlasher.Mission
             _backdrop.color = new Color(0.02f, 0.02f, 0.03f, 0.62f);
             _backdrop.raycastTarget = false;
 
-            // garis merah di kiri
-            GameObject accent = new GameObject("Accent", typeof(RectTransform));
-            accent.transform.SetParent(_panel.transform, false);
-            RectTransform art = accent.GetComponent<RectTransform>();
-            art.anchorMin = new Vector2(0f, 0f);
-            art.anchorMax = new Vector2(0f, 1f);
-            art.pivot = new Vector2(0f, 0.5f);
-            art.anchoredPosition = new Vector2(0f, 0f);
-            art.sizeDelta = new Vector2(3f, 196f);
-            Image ai = accent.AddComponent<Image>();
-            ai.color = new Color(0.78f, 0.24f, 0.20f, 0.9f);
-            ai.raycastTarget = false;
+            // CATATAN: garis merah vertikal di sisi kiri kotak dialog DIHAPUS.
+            // Dulu garis ini di-anchor 0..1 dengan tinggi tambahan 196 px, jadi
+            // menjulur keluar panel dan memotong healthbar pemain.
 
             _speaker = StoryUiStyle.MakeText(_panel.transform, "Speaker", string.Empty, 28,
                                              StoryUiStyle.Gold, TextAnchor.UpperLeft);

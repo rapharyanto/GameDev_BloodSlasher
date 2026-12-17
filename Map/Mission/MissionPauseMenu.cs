@@ -23,7 +23,8 @@ namespace BloodSlasher.Mission
         private CanvasGroup _panelGroup;
         private Slider _volumeSlider;
         private GameObject _button;
-        private GameObject _settingsRows;
+        private GameObject _settingsRows;      // halaman SETTINGS (bar volume + brightness)
+        private GameObject _menuPage;          // halaman utama pause (resume/settings/back)
 
         private bool _open;
         private bool _built;
@@ -68,7 +69,9 @@ namespace BloodSlasher.Mission
             // Disamakan dengan logo tas: kolom kanan yang sama, ukuran 96 px,
             // latar gelap tipis + outline senada supaya terlihat satu set.
             RectTransform rt = go.GetComponent<RectTransform>();
-            StoryUiStyle.Place(rt, new Vector2(1f, 0.5f), new Vector2(-52f, 292f), new Vector2(96f, 96f));
+            // Disejajarkan dengan logo tas: keduanya 96 px dan pusatnya di kolom
+            // yang sama (x = -99 dari tepi kanan), dengan jarak 16 px.
+            StoryUiStyle.Place(rt, new Vector2(1f, 0.5f), new Vector2(-99f, 314f), new Vector2(96f, 96f));
 
             GameObject btnBg = new GameObject("Bg", typeof(RectTransform));
             btnBg.transform.SetParent(go.transform, false);
@@ -127,58 +130,89 @@ namespace BloodSlasher.Mission
             float savedBright = PlayerPrefs.GetFloat("mission_brightness", 0.85f);
             _brightnessOverlay.color = new Color(0f, 0f, 0f, Mathf.Lerp(0.75f, 0f, savedBright));
 
-            Text title = StoryUiStyle.MakeText(_panel.transform, "Title", MissionText.PauseTitle, 84,
-                                               StoryUiStyle.Red, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(title.rectTransform, new Vector2(0f, 330f), new Vector2(900f, 110f));
+            // ==========================================================
+            // HALAMAN 1 — sama persis gaya MAIN MENU:
+            // tiga pilihan teks merah bertumpuk, tanpa judul/divider.
+            // (PLAY/SETTINGS/CREDITS/QUIT di menu  ->  RESUME/SETTINGS/BACK TO MAIN MENU)
+            // ==========================================================
+            _menuPage = new GameObject("MenuPage", typeof(RectTransform));
+            _menuPage.transform.SetParent(_panel.transform, false);
+            StoryUiStyle.Stretch(_menuPage.GetComponent<RectTransform>());
 
-            // RESUME
-            Text resume = StoryUiStyle.MakeTextButton(_panel.transform, "Resume", MissionText.PauseResume, 52,
-                                                      StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), Close);
-            StoryUiStyle.Center(resume.rectTransform, new Vector2(0f, 230f), new Vector2(700f, 80f));
+            Text resume = StoryUiStyle.MakeTextButton(_menuPage.transform, "Resume", MissionText.PauseResume, 62,
+                                                      StoryUiStyle.Red, new Color(0.95f, 0.45f, 0.40f), Close);
+            StoryUiStyle.Center(resume.rectTransform, new Vector2(0f, 150f), new Vector2(900f, 96f));
 
-            // ---- SETTINGS (teks saja, seperti di main menu) ----
-            // Saat dipencet, bar Volume + Brightness muncul di bawahnya.
-            Text settingsBtn = StoryUiStyle.MakeTextButton(_panel.transform, "SettingsBtn", MissionText.PauseSettings, 44,
-                                                           StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), ToggleSettings);
-            StoryUiStyle.Center(settingsBtn.rectTransform, new Vector2(0f, 135f), new Vector2(700f, 66f));
+            Text settingsBtn = StoryUiStyle.MakeTextButton(_menuPage.transform, "SettingsBtn", MissionText.PauseSettings, 62,
+                                                           StoryUiStyle.Red, new Color(0.95f, 0.45f, 0.40f), ShowSettings);
+            StoryUiStyle.Center(settingsBtn.rectTransform, new Vector2(0f, 10f), new Vector2(900f, 96f));
 
-            // wadah bar setting: disembunyikan sampai SETTINGS dipencet
-            _settingsRows = new GameObject("SettingsRows", typeof(RectTransform));
+            Text back = StoryUiStyle.MakeTextButton(_menuPage.transform, "BackToMenu", MissionText.PauseBack, 62,
+                                                    StoryUiStyle.Red, new Color(0.95f, 0.45f, 0.40f), BackToMainMenu);
+            StoryUiStyle.Center(back.rectTransform, new Vector2(0f, -130f), new Vector2(1200f, 96f));
+
+            // ==========================================================
+            // HALAMAN 2 — SETTINGS dengan format yang sama seperti
+            // menu Settings di main menu: judul, divider merah, label merah
+            // rata kiri + slider tipis, divider, lalu BACK.
+            // ==========================================================
+            _settingsRows = new GameObject("SettingsPage", typeof(RectTransform));
             _settingsRows.transform.SetParent(_panel.transform, false);
-            RectTransform srt = _settingsRows.GetComponent<RectTransform>();
-            StoryUiStyle.Center(srt, Vector2.zero, new Vector2(960f, 260f));
+            StoryUiStyle.Stretch(_settingsRows.GetComponent<RectTransform>());
 
-            // ---- VOLUME ----
-            Text volLabel = StoryUiStyle.MakeText(_settingsRows.transform, "VolumeLabel", MissionText.PauseVolume, 34,
-                                                  StoryUiStyle.Gold, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(volLabel.rectTransform, new Vector2(0f, 60f), new Vector2(700f, 46f));
+            Text settingsTitle = StoryUiStyle.MakeText(_settingsRows.transform, "SettingsTitle",
+                                                       MissionText.PauseSettings, 84,
+                                                       StoryUiStyle.Red, TextAnchor.MiddleCenter);
+            StoryUiStyle.Center(settingsTitle.rectTransform, new Vector2(0f, 350f), new Vector2(900f, 110f));
 
-            _volumeSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, 12f), "VolumeSlider");
+            MakeDivider(_settingsRows.transform, "DividerTop", 250f);
+
+            // ---- VOLUME (label merah rata kiri, sejajar slider) ----
+            MakeSettingsLabel(_settingsRows.transform, "VolumeLabel", MissionText.PauseVolume, 155f);
+            _volumeSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, 90f), "VolumeSlider");
             _volumeSlider.value = AudioListener.volume;
             _volumeSlider.onValueChanged.AddListener(SetVolume);
 
             // ---- BRIGHTNESS ----
-            Text brightLabel = StoryUiStyle.MakeText(_settingsRows.transform, "BrightnessLabel", MissionText.PauseBrightness, 34,
-                                                     StoryUiStyle.Gold, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(brightLabel.rectTransform, new Vector2(0f, -50f), new Vector2(700f, 46f));
-
-            _brightnessSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, -98f), "BrightnessSlider");
+            MakeSettingsLabel(_settingsRows.transform, "BrightnessLabel", MissionText.PauseBrightness, -10f);
+            _brightnessSlider = MakeSlider(_settingsRows.transform, new Vector2(0f, -75f), "BrightnessSlider");
             _brightnessSlider.value = savedBright;
             _brightnessSlider.onValueChanged.AddListener(SetBrightness);
 
+            MakeDivider(_settingsRows.transform, "DividerBottom", -165f);
+
+            Text settingsBack = StoryUiStyle.MakeTextButton(_settingsRows.transform, "SettingsBack", "BACK", 46,
+                                                           StoryUiStyle.Red, new Color(0.95f, 0.45f, 0.40f), HideSettings);
+            StoryUiStyle.Center(settingsBack.rectTransform, new Vector2(0f, -250f), new Vector2(600f, 70f));
+
             _settingsRows.SetActive(false);
-
-            // BACK TO MAIN MENU
-            Text back = StoryUiStyle.MakeTextButton(_panel.transform, "BackToMenu", MissionText.PauseBack, 42,
-                                                    StoryUiStyle.Cream, new Color(0.75f, 0.24f, 0.20f), BackToMainMenu);
-            StoryUiStyle.Center(back.rectTransform, new Vector2(0f, -230f), new Vector2(900f, 70f));
-
-            Text hint = StoryUiStyle.MakeText(_panel.transform, "Hint", "ESC  TO  RESUME", 24,
-                                              StoryUiStyle.CreamDim, TextAnchor.MiddleCenter);
-            StoryUiStyle.Center(hint.rectTransform, new Vector2(0f, -330f), new Vector2(700f, 40f));
 
             _panel.SetActive(false);
             _panelGroup.alpha = 0f;
+        }
+
+        /// <summary>Garis pemisah merah tipis (sama seperti di menu Settings main menu).</summary>
+        private void MakeDivider(Transform parent, string name, float y)
+        {
+            GameObject go = new GameObject(name, typeof(RectTransform));
+            go.transform.SetParent(parent, false);
+            StoryUiStyle.Center(go.GetComponent<RectTransform>(), new Vector2(0f, y), new Vector2(1500f, 3f));
+
+            Image img = go.AddComponent<Image>();
+            img.color = new Color(0.62f, 0.18f, 0.16f, 0.95f);
+            img.raycastTarget = false;
+        }
+
+        /// <summary>Label setting: merah, rata KIRI, satu kolom dengan slider.</summary>
+        private void MakeSettingsLabel(Transform parent, string name, string text, float y)
+        {
+            Text t = StoryUiStyle.MakeText(parent, name, text, 60, StoryUiStyle.Red, TextAnchor.MiddleLeft);
+            RectTransform rt = t.rectTransform;
+            rt.anchorMin = new Vector2(0.5f, 0.5f);
+            rt.anchorMax = new Vector2(0.5f, 0.5f);
+            rt.pivot = new Vector2(0f, 0.5f);               // titik acuan kiri
+            rt.anchoredPosition = new Vector2(-450f, y);    // sama dengan ujung kiri slider
+            rt.sizeDelta = new Vector2(900f, 80f);
         }
 
         private Slider MakeSlider(Transform parent, Vector2 pos, string name)
@@ -187,7 +221,7 @@ namespace BloodSlasher.Mission
             go.transform.SetParent(parent, false);
 
             RectTransform rt = go.GetComponent<RectTransform>();
-            StoryUiStyle.Center(rt, pos, new Vector2(640f, 56f));
+            StoryUiStyle.Center(rt, pos, new Vector2(900f, 56f));
 
             Slider slider = go.AddComponent<Slider>();
             slider.minValue = 0f;
@@ -232,7 +266,9 @@ namespace BloodSlasher.Mission
 
             GameObject handleGo = new GameObject("Handle", typeof(RectTransform));
             handleGo.transform.SetParent(handleArea.transform, false);
-            handleGo.GetComponent<RectTransform>().sizeDelta = new Vector2(26f, 26f);
+            // knob seperti di main menu: balok merah vertikal, lebih tinggi dari track
+            handleGo.GetComponent<RectTransform>().sizeDelta = new Vector2(16f, 46f);
+
             Image handleImg = handleGo.AddComponent<Image>();
             handleImg.color = StoryUiStyle.Red;
             handleImg.raycastTarget = true;
@@ -262,12 +298,29 @@ namespace BloodSlasher.Mission
             if (_open) Close(); else Open();
         }
 
-        /// <summary>Buka/tutup bar Volume + Brightness di dalam menu pause.</summary>
+        /// <summary>
+        /// SETTINGS: langsung pindah ke halaman bar Volume + Brightness
+        /// (bukan membuka bar kecil di bawah tombol seperti sebelumnya).
+        /// </summary>
         public void ToggleSettings()
         {
             if (_settingsRows == null) return;
+            if (_settingsRows.activeSelf) HideSettings();
+            else ShowSettings();
+        }
+
+        public void ShowSettings()
+        {
             PlayClick();
-            _settingsRows.SetActive(!_settingsRows.activeSelf);
+            if (_menuPage != null) _menuPage.SetActive(false);
+            if (_settingsRows != null) _settingsRows.SetActive(true);
+        }
+
+        public void HideSettings()
+        {
+            PlayClick();
+            if (_settingsRows != null) _settingsRows.SetActive(false);
+            if (_menuPage != null) _menuPage.SetActive(true);
         }
 
         /// <summary>
@@ -287,6 +340,10 @@ namespace BloodSlasher.Mission
             PlayClick();
 
             if (_volumeSlider != null) _volumeSlider.SetValueWithoutNotify(AudioListener.volume);
+
+            // selalu mulai dari halaman utama (RESUME / SETTINGS / BACK)
+            if (_settingsRows != null) _settingsRows.SetActive(false);
+            if (_menuPage != null) _menuPage.SetActive(true);
 
             _panel.SetActive(true);
             _savedTimeScale = Time.timeScale > 0.0001f ? Time.timeScale : 1f;
@@ -344,7 +401,24 @@ namespace BloodSlasher.Mission
 
         private void PlayClick()
         {
-            if (uiSource != null && uiSource.clip != null) uiSource.Play();
+            EnsureClickAudio();
+            if (uiSource != null && uiSource.clip != null) uiSource.PlayOneShot(uiSource.clip, 0.8f);
+        }
+
+        /// <summary>
+        /// Semua klik UI memakai SATU suara yang sama:
+        /// Assets/Map/Story/Resources/Story/ui_click.wav
+        /// </summary>
+        private void EnsureClickAudio()
+        {
+            if (uiSource == null) uiSource = gameObject.GetComponent<AudioSource>();
+            if (uiSource == null) uiSource = gameObject.AddComponent<AudioSource>();
+
+            uiSource.playOnAwake = false;
+            uiSource.spatialBlend = 0f;
+            uiSource.loop = false;
+            if (uiSource.clip == null)
+                uiSource.clip = Resources.Load<AudioClip>("Story/ui_click");
         }
 
         private IEnumerator Fade(float from, float to, float duration, bool deactivateAfter = false)

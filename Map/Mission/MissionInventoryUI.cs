@@ -40,6 +40,7 @@ namespace BloodSlasher.Mission
 
         private readonly List<MissionItem> _items = new List<MissionItem>();
         private readonly Dictionary<MissionItem, GameObject> _slotObjects = new Dictionary<MissionItem, GameObject>();
+        private readonly Dictionary<MissionItem, int> _counts = new Dictionary<MissionItem, int>();
 
         private Coroutine _popupRoutine;
 
@@ -99,6 +100,26 @@ namespace BloodSlasher.Mission
             _slotsRoot = slots.GetComponent<RectTransform>();
             StoryUiStyle.Place(_slotsRoot, new Vector2(0.5f, 1f), new Vector2(0f, -108f), new Vector2(190f, 300f));
 
+            // LATAR GELAP untuk isi tas: sebelumnya transparan penuh sehingga
+            // item tidak terbaca di atas dunia 3D. Warna & kepekatan disamakan
+            // dengan panel menu pause.
+            GameObject bg = new GameObject("SlotsBackground", typeof(RectTransform));
+            bg.transform.SetParent(slots.transform, false);
+            RectTransform brt = bg.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 0f);
+            brt.anchorMax = new Vector2(1f, 1f);
+            brt.pivot = new Vector2(0.5f, 0.5f);
+            brt.offsetMin = new Vector2(-16f, -16f);
+            brt.offsetMax = new Vector2(16f, 16f);
+
+            Image bgImg = bg.AddComponent<Image>();
+            bgImg.color = new Color(0.02f, 0.02f, 0.03f, 0.88f);   // hampir pekat
+            bgImg.raycastTarget = false;
+
+            Outline bgOutline = bg.AddComponent<Outline>();
+            bgOutline.effectColor = new Color(0.62f, 0.18f, 0.16f, 0.75f);   // garis merah tipis
+            bgOutline.effectDistance = new Vector2(1f, -1f);
+
             // isi tas TERSEMBUNYI sampai logonya dipencet
             slots.SetActive(false);
         }
@@ -107,9 +128,32 @@ namespace BloodSlasher.Mission
         public void ToggleSlots()
         {
             if (_slotsRoot == null) return;
+            PlayClick();
+
             bool open = !_slotsRoot.gameObject.activeSelf;
             _slotsRoot.gameObject.SetActive(open);
             if (open) ReflowSlots();
+        }
+
+        // ------------------------------------------------------------------
+        // Suara klik: SATU klip untuk semua UI (Story/ui_click)
+        // ------------------------------------------------------------------
+        private AudioSource _clickSource;
+
+        public void PlayClick()
+        {
+            if (_clickSource == null)
+            {
+                _clickSource = gameObject.GetComponent<AudioSource>();
+                if (_clickSource == null) _clickSource = gameObject.AddComponent<AudioSource>();
+                _clickSource.playOnAwake = false;
+                _clickSource.spatialBlend = 0f;
+                _clickSource.loop = false;
+            }
+            if (_clickSource.clip == null)
+                _clickSource.clip = Resources.Load<AudioClip>("Story/ui_click");
+            if (_clickSource.clip != null)
+                _clickSource.PlayOneShot(_clickSource.clip, 0.8f);
         }
 
         public bool SlotsOpen
@@ -186,28 +230,73 @@ namespace BloodSlasher.Mission
             }
         }
 
-        public bool Has(MissionItem item) { return _items.Contains(item); }
+        public bool Has(MissionItem item) { return Count(item) > 0; }
+
+        /// <summary>Berapa banyak item ini di dalam tas (ramuan bisa ditumpuk).</summary>
+        public int Count(MissionItem item)
+        {
+            int n;
+            return _counts.TryGetValue(item, out n) ? n : 0;
+        }
 
         public void Add(MissionItem item)
         {
-            if (_items.Contains(item)) return;
-            _items.Add(item);
-            BuildSlot(item);
+            int n;
+            _counts.TryGetValue(item, out n);
+            _counts[item] = n + 1;
+
+            if (!_items.Contains(item))
+            {
+                _items.Add(item);
+                BuildSlot(item);
+            }
+            else
+            {
+                // slot sudah ada: cukup perbarui angka di label
+                GameObject go;
+                if (_slotObjects.TryGetValue(item, out go) && go != null) UpdateSlotLabel(item, go);
+            }
         }
 
+        /// <summary>Mengurangi satu item. Slot hilang kalau jumlahnya habis.</summary>
         public bool Remove(MissionItem item)
         {
-            if (!_items.Contains(item)) return false;
-            _items.Remove(item);
+            int n;
+            if (!_counts.TryGetValue(item, out n) || n <= 0) return false;
+
+            n--;
+            _counts[item] = n;
 
             GameObject go;
-            if (_slotObjects.TryGetValue(item, out go) && go != null)
+            bool hasSlot = _slotObjects.TryGetValue(item, out go) && go != null;
+
+            if (n <= 0)
             {
-                Destroy(go);
-                _slotObjects.Remove(item);
+                _items.Remove(item);
+                if (hasSlot)
+                {
+                    Destroy(go);
+                    _slotObjects.Remove(item);
+                }
+                ReflowSlots();
+                return true;
             }
-            ReflowSlots();
+
+            if (hasSlot) UpdateSlotLabel(item, go);
             return true;
+        }
+
+        /// <summary>Label slot: nama item + jumlah ("Healing Potion  x3").</summary>
+        private void UpdateSlotLabel(MissionItem item, GameObject slot)
+        {
+            if (slot == null) return;
+
+            Transform t = slot.transform.Find("Label");
+            Text label = t != null ? t.GetComponent<Text>() : null;
+            if (label == null) return;
+
+            int n = Count(item);
+            label.text = n > 1 ? NameFor(item) + "  x" + n : NameFor(item);
         }
 
         public static Sprite IconFor(MissionItem item)
@@ -277,10 +366,12 @@ namespace BloodSlasher.Mission
             MissionItem captured = item;
             btn.onClick.AddListener(delegate
             {
+                PlayClick();
                 if (onUseItem != null) onUseItem(captured);
             });
 
             _slotObjects[item] = slot;
+            UpdateSlotLabel(item, slot);
             ReflowSlots();
         }
 

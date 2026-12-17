@@ -25,11 +25,21 @@ namespace BloodSlasher.Mission
         public const string M2ObjectiveFight = "Slay the monsters at the docks";
         public const string M2Hint = "Not one villager may die";
 
+        /// <summary>Petunjuk memakai Runic Flintstone (mission 2: attack speed).</summary>
+        public const string M2UseFlint = "Open the bag (B) — use the Runic Flintstone (+25% attack speed)";
+        public const string M2FlintToast =
+            "The storm has killed ordinary fire. Strike the Runic Flintstone from your bag (B) — your blade will burn hotter and swing faster.";
+
         public const string M3Chapter = "MISSION III";
         public const string M3Title = "THE FATE OF VALDRIS";
         public const string M3ObjectiveGo = "Go to the ancient stones on the western shore";
         public const string M3ObjectiveFight = "Defeat the Cursed King";
         public const string M3Hint = "End the endless rain";
+
+        /// <summary>Petunjuk memakai Ancestral Blood Charm (mission 3: damage).</summary>
+        public const string M3UseCharm = "Open the bag (B) — use the Ancestral Blood Charm (his ward repels steel)";
+        public const string M3CharmToast =
+            "Steel alone cannot wound him. Invoke the Ancestral Blood Charm from your bag (B) to break the curse on his flesh.";
 
         // ------------------------------------------------------------------
         // Nama item

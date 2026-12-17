@@ -162,7 +162,7 @@ namespace BloodSlasher.Story
                     rainSource.mute = false;
                     // clip bisa belum ter-assign kalau dipanggil sangat awal
                     if (rainSource.clip == null)
-                        rainSource.clip = Resources.Load<AudioClip>("Story/rain_loop");
+                        rainSource.clip = Resources.Load<AudioClip>("Mission/rain_bgm_sound");
                     if (rainSource.clip != null && !rainSource.isPlaying)
                         rainSource.Play();
                 }

@@ -119,7 +119,10 @@ namespace BloodSlasher.Mission
             _chapterLabel = MakeLeft("Chapter", 26, new Color(0.86f, 0.36f, 0.32f), 0f, 0f, 470f, 30f);
             _chapterLabel.text = string.Empty;
 
-            _titleLabel = MakeLeft("Title", 32, StoryUiStyle.Cream, 0f, -28f, 470f, 74f);
+            // jarak antar baris dilonggarkan: dulu judul dan objektif hanya
+            // berjarak ~14 px sehingga terlihat menempel.
+            _titleLabel = MakeLeft("Title", 32, StoryUiStyle.Cream, 0f, -34f, 470f, 90f);
+            _titleLabel.lineSpacing = 1.15f;
             _titleLabel.fontStyle = FontStyle.Normal;
 
             GameObject line = new GameObject("Line", typeof(RectTransform));
@@ -128,18 +131,19 @@ namespace BloodSlasher.Mission
             lrt.anchorMin = new Vector2(0f, 1f);
             lrt.anchorMax = new Vector2(0f, 1f);
             lrt.pivot = new Vector2(0f, 1f);
-            lrt.anchoredPosition = new Vector2(0f, -104f);
+            lrt.anchoredPosition = new Vector2(0f, -128f);
             lrt.sizeDelta = new Vector2(300f, 2f);
             Image img = line.AddComponent<Image>();
             img.color = new Color(0.75f, 0.22f, 0.20f, 0.45f);
             img.raycastTarget = false;
 
-            _objectiveLabel = MakeLeft("Objective", 28, StoryUiStyle.Gold, 0f, -116f, 470f, 64f);
+            _objectiveLabel = MakeLeft("Objective", 28, StoryUiStyle.Gold, 0f, -146f, 470f, 72f);
+            _objectiveLabel.lineSpacing = 1.12f;
 
-            _counterLabel = MakeLeft("Counter", 25, StoryUiStyle.CreamDim, 0f, -178f, 470f, 30f);
+            _counterLabel = MakeLeft("Counter", 25, StoryUiStyle.CreamDim, 0f, -226f, 470f, 30f);
             _counterLabel.text = string.Empty;
 
-            _hintLabel = MakeLeft("Hint", 22, new Color(0.90f, 0.80f, 0.62f, 0.75f), 0f, -208f, 470f, 26f);
+            _hintLabel = MakeLeft("Hint", 22, new Color(0.90f, 0.80f, 0.62f, 0.75f), 0f, -262f, 470f, 26f);
             _hintLabel.text = string.Empty;
 
             // Panel misi baru muncul setelah pemain benar-benar masuk gerbang

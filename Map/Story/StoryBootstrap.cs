@@ -51,6 +51,18 @@ namespace BloodSlasher.Story
             TryCreate();
         }
 
+        /// <summary>
+        /// Dipanggil SEKALI setiap kali game dijalankan (sebelum scene pertama
+        /// dimuat). Semua data ending/achievement dari sesi atau versi lama
+        /// dibuang, jadi pemain selalu mulai sebagai pemain baru: tidak ada
+        /// trofi terbuka dan cuaca mulai dari hujan.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ResetSession()
+        {
+            AchievementStore.ResetForNewSession();
+        }
+
         private static void TryCreate()
         {
             // Hanya untuk scene yang punya main menu.
@@ -260,9 +272,9 @@ namespace BloodSlasher.Story
             {
                 _audioRoot = new GameObject("StoryAudio");
                 DontDestroyOnLoad(_audioRoot);
-                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Mission/rain_bgm", true, 0.50f);
+                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Mission/rain_bgm_sound", true, 0.50f);
                 _thunderSource = MakeAudio(_audioRoot, "ThunderAudio", "Story/thunder", false, 0.80f);
-                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.95f);
+                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/keyboard_typing", false, 0.80f);
                 _uiSource = MakeAudio(_audioRoot, "UiAudio", "Story/ui_click", false, 0.60f);
                 _musicSource = MakeAudio(_audioRoot, "EndingMusic", "Story/ending_hope", false, 0.45f);
             }

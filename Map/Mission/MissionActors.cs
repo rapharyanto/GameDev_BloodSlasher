@@ -80,6 +80,156 @@ namespace BloodSlasher.Mission
     }
 
     /// <summary>
+    /// Menghias klon Monster05 menjadi CURSED KING yang jelas berbeda dari
+    /// monster biasa: tubuh lebih besar & gelap, mahkota berduri, pauldron baja,
+    /// jubah, dan cahaya merah di dada.
+    ///
+    /// Catatan: project ini tidak punya prefab bos tersendiri (hanya paket
+    /// Monster05), jadi siluet bos dirakit dari paket itu + ornamen primitif.
+    /// </summary>
+    public static class BossDecor
+    {
+        public static void Decorate(GameObject boss, float scale = 1.9f)
+        {
+            if (boss == null) return;
+
+            boss.transform.localScale = Vector3.one * scale;
+
+            // ---- tinggi & pusat tubuh dari renderer yang ada ----
+            Renderer[] rs = boss.GetComponentsInChildren<Renderer>(true);
+            bool has = false;
+            Bounds b = new Bounds(boss.transform.position, Vector3.one);
+            for (int i = 0; i < rs.Length; i++)
+            {
+                if (rs[i] == null) continue;
+                if (rs[i] is ParticleSystemRenderer) continue;
+                if (!has) { b = rs[i].bounds; has = true; }
+                else b.Encapsulate(rs[i].bounds);
+            }
+
+            float height = has ? b.size.y : 2f;
+            float halfWidth = has ? b.extents.x : 0.5f;
+            float topY = has ? (b.max.y - boss.transform.position.y) : height;
+            if (topY < 0.5f) topY = height;
+
+            // bounds diukur dalam satuan DUNIA, sedangkan ornamen ditempel di
+            // ruang LOKAL boss yang sudah diskalakan -> bagi dengan scale supaya
+            // ukurannya tidak dobel (dulu jubahnya jadi raksasa dan menutupi kamera).
+            float inv = 1f / Mathf.Max(0.01f, scale);
+            height *= inv;
+            halfWidth *= inv;
+            topY *= inv;
+
+            Vector3 basePos = boss.transform.position;
+
+            Material iron = MissionActorFactory.Mat(new Color(0.10f, 0.09f, 0.11f), false, 1f, 0.55f);
+            Material gold = MissionActorFactory.Mat(new Color(0.85f, 0.68f, 0.22f), true, 0.9f, 0.9f);
+            Material ember = MissionActorFactory.Mat(new Color(1f, 0.18f, 0.12f), true, 2.2f);
+
+            GameObject orn = new GameObject("BossOrnaments");
+            orn.transform.SetParent(boss.transform, false);
+
+            // ---- mahkota: cincin + 6 duri di atas kepala ----
+            // 0.88 x topY: sedikit di bawah puncak mesh (mesh Monster05 punya
+            // sirip/ekor di atas kepala, jadi puncak bounds bukan kepala).
+            float crownY = topY * 0.88f;
+            float crownR = Mathf.Max(0.16f, halfWidth * 0.42f);
+
+            for (int i = 0; i < 6; i++)
+            {
+                float ang = Mathf.PI * 2f / 6f * i;
+                Vector3 p = new Vector3(Mathf.Cos(ang) * crownR, crownY + 0.12f, Mathf.Sin(ang) * crownR);
+                MissionActorFactory.Part(PrimitiveType.Cylinder, orn.transform, "CrownSpike" + i,
+                                         p, new Vector3(0.045f, 0.16f, 0.045f), Quaternion.identity, gold);
+            }
+
+            MissionActorFactory.Part(PrimitiveType.Cylinder, orn.transform, "CrownRing",
+                                     new Vector3(0f, crownY + 0.02f, 0f),
+                                     new Vector3(crownR * 2f, 0.03f, crownR * 2f),
+                                     Quaternion.identity, iron);
+
+            // ---- pauldron (bahu) ----
+            MissionActorFactory.Part(PrimitiveType.Sphere, orn.transform, "PauldronL",
+                                     new Vector3(-halfWidth * 0.58f, topY * 0.66f, 0f),
+                                     new Vector3(0.26f, 0.16f, 0.26f), Quaternion.Euler(0f, 0f, 18f), iron);
+            MissionActorFactory.Part(PrimitiveType.Sphere, orn.transform, "PauldronR",
+                                     new Vector3(halfWidth * 0.58f, topY * 0.66f, 0f),
+                                     new Vector3(0.26f, 0.16f, 0.26f), Quaternion.Euler(0f, 0f, -18f), iron);
+
+            // ---- rune merah di dada ----
+            MissionActorFactory.Part(PrimitiveType.Sphere, orn.transform, "ChestRune",
+                                     new Vector3(0f, topY * 0.55f, -halfWidth * 0.75f),
+                                     new Vector3(0.20f, 0.20f, 0.08f), Quaternion.identity, ember);
+
+            // ---- jubah: TIDAK dipakai ----
+            // Kubus tipis sebagai jubah terbaca seperti papan besar dari dekat dan
+            // menutupi kamera saat dialog. Siluet bos sudah dibentuk mahkota,
+            // pauldron, rune dada, dan aura api, jadi jubah dihapus.
+
+            // ---- aura: cahaya merah besar + partikel bara ----
+            GameObject glowGo = new GameObject("BossGlow");
+            glowGo.transform.SetParent(boss.transform, false);
+            glowGo.transform.localPosition = Vector3.up * (topY * 0.9f);
+            Light l = glowGo.AddComponent<Light>();
+            l.type = LightType.Point;
+            l.color = new Color(1f, 0.16f, 0.12f);
+            l.intensity = 7f;
+            l.range = 16f;
+            l.shadows = LightShadows.None;
+
+            MissionActorFactory.MakeFire(boss.transform, Vector3.up * (topY * 1.05f), 0.22f, 26f,
+                                         new Color(1f, 0.55f, 0.30f), new Color(1f, 0.10f, 0.08f));
+        }
+    }
+
+    /// <summary>
+    /// Membersihkan sisa sistem trail demo Drakkar pada aktor misi.
+    ///
+    /// Klip animasi pedang pemain masih membawa animation event
+    /// "StartTrail"/"StopTrail" yang memanggil DrakkarTrail.Begin() ->
+    /// DrakkarUpdater.TryAddLate(). Karena gameplay sengaja TIDAK menyalakan
+    /// DrakkarUpdater (MissionUpdater), setiap serangan melempar
+    /// NullReferenceException. Kalau Console "Error Pause" aktif, Unity
+    /// menghentikan game tepat saat pemain klik (serangan).
+    ///
+    /// Karena itu referensi trail dikosongkan (event jadi no-op) dan komponen
+    /// DrakkarTrail dimatikan.
+    /// </summary>
+    public static class MissionTrailCleanup
+    {
+        public static void StripDemoTrail(GameObject go)
+        {
+            if (go == null) return;
+
+            MonoBehaviour[] behaviours = go.GetComponentsInChildren<MonoBehaviour>(true);
+            for (int i = 0; i < behaviours.Length; i++)
+            {
+                MonoBehaviour b = behaviours[i];
+                if (b == null) continue;
+
+                string typeName = b.GetType().Name;
+
+                if (typeName == "DrakkarTrail")
+                {
+                    b.enabled = false;          // tidak mendaftar ke updater
+                    continue;
+                }
+
+                if (typeName == "AnimationEvents")
+                {
+                    // kosongkan field referensi komponen (mis. Trail) -> no-op
+                    System.Reflection.FieldInfo[] fields = b.GetType().GetFields();
+                    for (int f = 0; f < fields.Length; f++)
+                    {
+                        if (typeof(Component).IsAssignableFrom(fields[f].FieldType))
+                            fields[f].SetValue(b, null);
+                    }
+                }
+            }
+        }
+    }
+
+    /// <summary>
     /// Pose "menunduk ketakutan" untuk NPC (blacksmith sebelum diselamatkan).
     /// Tidak butuh Animator: badan dimiringkan ke depan, direndahkan, dan
     /// tangannya diangkat menutupi kepala. Di-transisi halus saat berdiri.
@@ -92,14 +242,25 @@ namespace BloodSlasher.Mission
     public class FearPose : MonoBehaviour
     {
         public bool crouching = true;
-        public float crouchTilt = 26f;      // derajat miring ke depan
-        public float crouchDrop = 0.42f;    // turun (meter)
+        public float crouchTilt = 20f;      // derajat miring ke depan
+        [Tooltip("Turun badan manual (meter). Biarkan 0: badan diturunkan otomatis oleh tekukan lutut.")]
+        public float crouchDrop = 0f;
+        [Tooltip("Sudut tekuk lutut (derajat) supaya terlihat jongkok, bukan tenggelam.")]
+        public float kneeBend = 62f;
+        [Tooltip("Sudut tekuk paha ke depan (derajat).")]
+        public float thighBend = 38f;
         public float speed = 5f;
         public float tremble = 1.2f;        // getar kecil saat ketakutan
 
         private float _blend;               // 0 = tegak, 1 = menunduk
         private Transform[] _arms;
         private Quaternion[] _armRest;
+        private Transform[] _legs;
+        private Quaternion[] _legRest;
+        private Transform[] _thighs;
+        private Quaternion[] _thighRest;
+        private Transform[] _feet;
+        private float _restFootY;
         private Vector3 _baseLocal;
         private Quaternion _baseRot;
 
@@ -125,6 +286,32 @@ namespace BloodSlasher.Mission
                     _arms = new[] { l, r };
                     _armRest = new[] { l.localRotation, r.localRotation };
                 }
+
+                // lutut ditekuk supaya pose jongkok terlihat wajar (bukan mengapung)
+                Transform ll = anim.GetBoneTransform(HumanBodyBones.LeftLowerLeg);
+                Transform rl = anim.GetBoneTransform(HumanBodyBones.RightLowerLeg);
+                if (ll != null && rl != null)
+                {
+                    _legs = new[] { ll, rl };
+                    _legRest = new[] { ll.localRotation, rl.localRotation };
+                }
+
+                Transform lt = anim.GetBoneTransform(HumanBodyBones.LeftUpperLeg);
+                Transform rt = anim.GetBoneTransform(HumanBodyBones.RightUpperLeg);
+                if (lt != null && rt != null)
+                {
+                    _thighs = new[] { lt, rt };
+                    _thighRest = new[] { lt.localRotation, rt.localRotation };
+                }
+
+                // tinggi kaki saat berdiri: dipakai untuk mengunci kaki di tanah
+                Transform lf = anim.GetBoneTransform(HumanBodyBones.LeftFoot);
+                Transform rf = anim.GetBoneTransform(HumanBodyBones.RightFoot);
+                if (lf != null && rf != null)
+                {
+                    _feet = new[] { lf, rf };
+                    _restFootY = Mathf.Min(lf.position.y, rf.position.y);
+                }
             }
 
             _blend = crouching ? 1f : 0f;   // langsung di pose yang benar
@@ -147,6 +334,42 @@ namespace BloodSlasher.Mission
                 Quaternion rTarget = _armRest[1] * Quaternion.Euler(-95f * _blend, 0f, -28f * _blend);
                 _arms[0].localRotation = Quaternion.Slerp(_arms[0].localRotation, lTarget, Time.unscaledDeltaTime * 8f);
                 _arms[1].localRotation = Quaternion.Slerp(_arms[1].localRotation, rTarget, Time.unscaledDeltaTime * 8f);
+            }
+
+            if (_thighs != null)
+            {
+                Quaternion lTarget = _thighRest[0] * Quaternion.Euler(thighBend * _blend, 0f, 6f * _blend);
+                Quaternion rTarget = _thighRest[1] * Quaternion.Euler(thighBend * _blend, 0f, -6f * _blend);
+                _thighs[0].localRotation = Quaternion.Slerp(_thighs[0].localRotation, lTarget, Time.unscaledDeltaTime * 6f);
+                _thighs[1].localRotation = Quaternion.Slerp(_thighs[1].localRotation, rTarget, Time.unscaledDeltaTime * 6f);
+            }
+
+            if (_legs != null)
+            {
+                // lutut ditekuk -> badan turun sedikit, kaki tetap di tanah
+                Quaternion lTarget = _legRest[0] * Quaternion.Euler(-kneeBend * _blend, 0f, 0f);
+                Quaternion rTarget = _legRest[1] * Quaternion.Euler(-kneeBend * _blend, 0f, 0f);
+                _legs[0].localRotation = Quaternion.Slerp(_legs[0].localRotation, lTarget, Time.unscaledDeltaTime * 6f);
+                _legs[1].localRotation = Quaternion.Slerp(_legs[1].localRotation, rTarget, Time.unscaledDeltaTime * 6f);
+            }
+
+            // ------------------------------------------------------------
+            // AUTO-GROUNDING
+            // Tekuk lutut membuat kaki naik; di sini posisi badan diturunkan
+            // otomatis sebesar selisihnya supaya TELAPAK KAKI tetap menempel
+            // di tanah. Inilah yang dulu bikin blacksmith "mendem" ke tanah:
+            // badan diturunkan manual padahal kaki tidak ikut menyesuaikan.
+            // ------------------------------------------------------------
+            if (_feet != null && _feet[0] != null && _feet[1] != null)
+            {
+                float nowFootY = Mathf.Min(_feet[0].position.y, _feet[1].position.y);
+                float delta = _restFootY - nowFootY;
+                if (Mathf.Abs(delta) > 0.0005f)
+                {
+                    Vector3 p = transform.position;
+                    p.y += Mathf.Clamp(delta, -0.35f, 0.35f);
+                    transform.position = p;
+                }
             }
         }
     }
@@ -248,7 +471,7 @@ namespace BloodSlasher.Mission
             }
         }
 
-        private static GameObject Part(PrimitiveType type, Transform parent, string name,
+        public static GameObject Part(PrimitiveType type, Transform parent, string name,
                                        Vector3 localPos, Vector3 localScale, Quaternion localRot,
                                        Material mat)
         {
@@ -646,8 +869,9 @@ namespace BloodSlasher.Mission
             stone.transform.localScale *= scale;
             EnsureUrpMaterials(stone);
 
-            // efek api + cahaya hangat
-            MakeFire(root.transform, Vector3.zero, 0.26f, 60f);
+            // efek api + cahaya hangat — api kecil & rapat di batu supaya pemain
+            // yang memegangnya tidak terlihat terbakar
+            MakeFire(root.transform, Vector3.zero, 0.12f, 34f);
 
             GameObject glowGo = new GameObject("Glow");
             glowGo.transform.SetParent(root.transform, false);
@@ -700,9 +924,15 @@ namespace BloodSlasher.Mission
         {
             if (prefab != null)
             {
+                // pusaka darah: menyala PINK, tanpa api oranye
                 GameObject go = BuildItemFromPrefab(prefab, "AncestralBloodCharm", parent, localPos, 0.42f,
-                                                   new Color(1f, 0.22f, 0.24f), 1.6f);
-                if (go != null) return go;
+                                                   new Color(1f, 0.26f, 0.68f), 2.0f);
+                if (go != null)
+                {
+                    MissionActorFactory.MakeFire(go.transform, Vector3.zero, 0.09f, 14f,
+                                                 new Color(1f, 0.72f, 0.92f), new Color(1f, 0.20f, 0.62f));
+                    return go;
+                }
             }
 
             return BuildBloodCharm(parent, localPos);
@@ -763,7 +993,7 @@ namespace BloodSlasher.Mission
         /// </summary>
         public static GameObject BuildItemFromPrefab(GameObject prefab, string name, Transform parent,
                                                      Vector3 localPos, float scale, Color glowColor,
-                                                     float highlight)
+                                                     float highlight, bool flame = false)
         {
             if (prefab == null) return null;
 
@@ -801,7 +1031,10 @@ namespace BloodSlasher.Mission
                 if (Application.isPlaying) Object.Destroy(c); else Object.DestroyImmediate(c);
             }
 
-            if (highlight > 0f) MakeFire(root.transform, new Vector3(0f, 0.05f, 0f), 0.16f, 18f);
+            // Api HANYA untuk item yang memang berapi (Runic Flintstone).
+            // Ramuan & charm cukup berkilau sesuai warnanya: dulu ramuan diberi
+            // api oranye sehingga terlihat "terbakar", padahal harusnya hijau.
+            if (flame && highlight > 0f) MakeFire(root.transform, new Vector3(0f, 0.05f, 0f), 0.10f, 22f);
 
             GameObject glowGo = new GameObject("Glow");
             glowGo.transform.SetParent(root.transform, false);
@@ -821,9 +1054,15 @@ namespace BloodSlasher.Mission
         {
             if (prefab != null)
             {
+                // ramuan hijau terang: cahaya hijau + kilau hijau, TANPA api oranye
                 GameObject go = BuildItemFromPrefab(prefab, "HealingPotion", parent, localPos, 0.55f,
-                                                   new Color(0.35f, 1f, 0.5f), 1.1f);
-                if (go != null) return go;
+                                                   new Color(0.30f, 1f, 0.42f), 2.6f);
+                if (go != null)
+                {
+                    MissionActorFactory.MakeFire(go.transform, Vector3.zero, 0.08f, 12f,
+                                                 new Color(0.80f, 1f, 0.80f), new Color(0.20f, 0.95f, 0.35f));
+                    return go;
+                }
             }
 
             return BuildPotionPrimitive(parent, localPos);
@@ -866,8 +1105,13 @@ namespace BloodSlasher.Mission
         // Api (partikel) untuk batu & altar
         // ==================================================================
 
-        public static ParticleSystem MakeFire(Transform parent, Vector3 localPos, float radius, float rate)
+        public static ParticleSystem MakeFire(Transform parent, Vector3 localPos, float radius, float rate,
+                                             Color? core = null, Color? mid = null)
         {
+            Color c0 = core.HasValue ? core.Value : new Color(1f, 0.94f, 0.66f);
+            Color c1 = mid.HasValue ? mid.Value : new Color(1f, 0.52f, 0.13f);
+            Color c2 = new Color(c1.r * 0.45f, c1.g * 0.22f, c1.b * 0.18f);
+
             GameObject go = new GameObject("FireVFX");
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
@@ -903,9 +1147,9 @@ namespace BloodSlasher.Mission
             g.SetKeys(
                 new GradientColorKey[]
                 {
-                    new GradientColorKey(new Color(1f, 0.94f, 0.66f), 0f),
-                    new GradientColorKey(new Color(1f, 0.52f, 0.13f), 0.45f),
-                    new GradientColorKey(new Color(0.45f, 0.10f, 0.03f), 1f)
+                    new GradientColorKey(c0, 0f),
+                    new GradientColorKey(c1, 0.45f),
+                    new GradientColorKey(c2, 1f)
                 },
                 new GradientAlphaKey[]
                 {
@@ -923,12 +1167,11 @@ namespace BloodSlasher.Mission
             size.size = new ParticleSystem.MinMaxCurve(1f, curve);
 
             ParticleSystemRenderer pr = go.GetComponent<ParticleSystemRenderer>();
-            Shader sh = Shader.Find("Universal Render Pipeline/Particles/Unlit");
-            if (sh == null) sh = Shader.Find("Sprites/Default");
-            Material m = new Material(sh);
-            if (m.HasProperty("_BaseColor")) m.SetColor("_BaseColor", Color.white);
-            pr.sharedMaterial = m;
+            // tekstur lingkaran lembut: tanpa ini partikel tampil sebagai KOTAK
+            pr.sharedMaterial = MissionFx.GlowMaterial;
             pr.renderMode = ParticleSystemRenderMode.Billboard;
+            pr.shadowCastingMode = UnityEngine.Rendering.ShadowCastingMode.Off;
+            pr.receiveShadows = false;
 
             ps.Play();
             return ps;

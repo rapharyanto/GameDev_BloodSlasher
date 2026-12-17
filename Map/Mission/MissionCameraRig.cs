@@ -30,6 +30,8 @@ namespace BloodSlasher.Mission
         [Header("Orang pertama")]
         public float eyeHeight = 1.62f;
         public float firstPersonSmooth = 0.16f;
+        [Tooltip("FOV saat dialog first person: lebih sempit = kamera terasa dekat ke lawan bicara.")]
+        public float firstPersonFieldOfView = 50f;
 
         [Header("Mouse")]
         public float sensitivity = 0.13f;
@@ -238,6 +240,10 @@ namespace BloodSlasher.Mission
 
         private void UpdateThird(float dt)
         {
+            // kembalikan FOV normal setelah dialog
+            if (_cam != null && Mathf.Abs(_cam.fieldOfView - fieldOfView) > 0.01f)
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, fieldOfView, 1f - Mathf.Exp(-6f * dt));
+
             Vector3 pivot = target.position + Vector3.up * pivotHeight;
 
             _smoothedPivot = Vector3.SmoothDamp(_smoothedPivot, pivot, ref _posVel, followSmooth);
@@ -261,6 +267,10 @@ namespace BloodSlasher.Mission
 
         private void UpdateFirst(float dt)
         {
+            // FOV lebih sempit: kamera benar-benar "dekat" ke wajah yang berdialog
+            if (_cam != null && Mathf.Abs(_cam.fieldOfView - firstPersonFieldOfView) > 0.01f)
+                _cam.fieldOfView = Mathf.Lerp(_cam.fieldOfView, firstPersonFieldOfView, 1f - Mathf.Exp(-6f * dt));
+
             Vector3 eye = target.position + Vector3.up * eyeHeight;
 
             Vector3 lookDir = _firstLookAt - eye;

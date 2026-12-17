@@ -54,9 +54,24 @@ namespace Ilumisoft.HealthSystem.UI
 
         private void AlignWithCamera()
         {
-            transform.forward = Camera.main.transform.forward;
-        }
+            // Healthbar harus TETAP TEGAK dan hanya berputar pada sumbu Y
+            // menghadap kamera. Versi lama memakai transform.forward =
+            // Camera.main.forward, jadi bar ikut miring/berputar mengikuti
+            // arah kamera ("healthbar muter-muter").
+            Camera cam = Camera.main;
+            if (cam == null)
+            {
+                Camera[] all = Camera.allCameras;
+                if (all.Length > 0) cam = all[0];
+                else return;
+            }
 
+            Vector3 away = transform.position - cam.transform.position;
+            away.y = 0f;                                  // buang pitch -> tanpa roll
+            if (away.sqrMagnitude < 0.0001f) return;
+
+            transform.rotation = Quaternion.LookRotation(away.normalized, Vector3.up);
+        }
         void UpdateFillbar()
         {
             // Update the fill amount
