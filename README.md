@@ -1,9 +1,22 @@
 # ⚔️ BloodSlasher: **"One Blade, One Night, One Dawn."**
 
 Game aksi *hack-and-slash* bertema Viking, dibuat dengan **Unity 6 (6000.6.7f1 / URP)** untuk Windows.
-Pemain berperan sebagai **The Blood Slasher** — pendekar bertopeng merah yang harus memutus kutukan
-badai abadi di Desa Valdris sebelum seluruh desa tenggelam dalam malam.
+Pemain berperan sebagai **The Blood Slasher**, pendekar bertopeng merah yang harus memutus kutukan
+badai abadi di Desa Valdris sebelum seluruh desa tenggelam dalam malam.  
 
+<img src="https://cdn.simpleicons.org/youtube/FF0000" width="18" align="center" /> **YouTube Demo Video**: [https://youtu.be/_Zi6KKkiPgQ](https://youtu.be/_Zi6KKkiPgQ)  
+<img src="https://cdn.simpleicons.org/github/FFFFFF" width="18" align="center" /> **GitHub Repository**: [https://github.com/rapharyanto/GameDev_BloodSlasher.git](https://github.com/rapharyanto/GameDev_BloodSlasher.git)
+
+
+  <p align="center">   <a href="ITCH_IO_PAGE_URL">     <img src="./bloodslasher-cover.webp" alt="BloodSlasher Game Cover" width="630">   </a> </p>
+
+<p align="center">   <b>Click the image above to play BloodSlasher on itch.io!</b> </p>
+
+<p align="center">
+  <a href="https://rapharyanto.itch.io/blood-slasher">
+    <img src="https://img.shields.io/badge/PLAY%20NOW-itch.io-FA5C5C?style=for-the-badge&logo=itchdotio&logoColor=white" alt="Play on itch.io">
+  </a>
+</p>
 ---
 
 ## 👨‍💻 Developer
