@@ -17,7 +17,7 @@ badai abadi di Desa Valdris sebelum seluruh desa tenggelam dalam malam.
     <img src="https://img.shields.io/badge/PLAY%20NOW-itch.io-FA5C5C?style=for-the-badge&logo=itchdotio&logoColor=white" alt="Play on itch.io">
   </a>
 </p>
----
+
 
 ## 👨‍💻 Developer
 
