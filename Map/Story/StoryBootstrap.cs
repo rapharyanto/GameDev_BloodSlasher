@@ -274,7 +274,10 @@ namespace BloodSlasher.Story
                 DontDestroyOnLoad(_audioRoot);
                 _rainSource = MakeAudio(_audioRoot, "RainAudio", "Mission/rain_bgm_sound", true, 0.50f);
                 _thunderSource = MakeAudio(_audioRoot, "ThunderAudio", "Story/thunder", false, 0.80f);
-                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/keyboard_typing", false, 0.80f);
+                // Klik pendek (0.075 s). Klip keyboard_typing lama panjangnya 28 s:
+                // dipanggil per huruf -> ratusan voice menumpuk dan suaranya baru
+                // berhenti jauh setelah narasi (bahkan sampai masuk gameplay).
+                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.80f);
                 _uiSource = MakeAudio(_audioRoot, "UiAudio", "Story/ui_click", false, 0.60f);
                 _musicSource = MakeAudio(_audioRoot, "EndingMusic", "Story/ending_hope", false, 0.45f);
             }

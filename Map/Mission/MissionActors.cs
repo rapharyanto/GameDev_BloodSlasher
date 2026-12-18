@@ -185,18 +185,61 @@ namespace BloodSlasher.Mission
     /// <summary>
     /// Membersihkan sisa sistem trail demo Drakkar pada aktor misi.
     ///
-    /// Klip animasi pedang pemain masih membawa animation event
-    /// "StartTrail"/"StopTrail" yang memanggil DrakkarTrail.Begin() ->
-    /// DrakkarUpdater.TryAddLate(). Karena gameplay sengaja TIDAK menyalakan
-    /// DrakkarUpdater (MissionUpdater), setiap serangan melempar
-    /// NullReferenceException. Kalau Console "Error Pause" aktif, Unity
-    /// menghentikan game tepat saat pemain klik (serangan).
+    /// Klip animasi pedang pemain membawa animation event "StartTrail"/"StopTrail"
+    /// yang memanggil DrakkarTrail.Begin() -> DrakkarUpdater.TryAddLate().
+    /// Kalau DrakkarUpdater tidak ada di scene, panggilan itu no-op (sudah diberi
+    /// guard), tapi trail-nya juga tidak pernah tergambar.
     ///
-    /// Karena itu referensi trail dikosongkan (event jadi no-op) dan komponen
-    /// DrakkarTrail dimatikan.
+    /// Sekarang: PEMain memakai DrakkarTrail asli (updater dinyalakan di
+    /// MissionDirector), sedangkan monster tetap dibersihkan supaya tidak ada
+    /// trail nyasar di tubuh mereka.
     /// </summary>
     public static class MissionTrailCleanup
     {
+        /// <summary>
+        /// Menyiapkan trail Drakkar milik pemain: komponen diaktifkan, material
+        /// dibuat URP-safe (klip tidak magenta), dan referensi AnimationEvents
+        /// disambungkan supaya event StartTrail/StopTrail benar-benar bekerja.
+        /// </summary>
+        public static void EnablePlayerTrail(GameObject player)
+        {
+            if (player == null) return;
+
+            Drakkar.GameUtils.DrakkarTrail trail = player.GetComponentInChildren<Drakkar.GameUtils.DrakkarTrail>(true);
+            if (trail == null)
+            {
+                Debug.LogWarning("[Mission] DrakkarTrail tidak ada di player; trail pedang dilewati.");
+                return;
+            }
+
+            trail.enabled = true;
+
+            // material runtime (JANGAN ubah aset): pastikan shader trail tetap
+            // transparan & warnanya kelihatan di atas bilah yang menyala
+            Material src = trail.TrailMaterial;
+            if (src != null)
+            {
+                Material copy = new Material(src);
+                copy.name = src.name + "_Runtime";
+                if (copy.HasProperty("_Color1")) copy.SetColor("_Color1", new Color(1f, 0.96f, 0.90f, 0.85f));
+                if (copy.HasProperty("_Color2")) copy.SetColor("_Color2", new Color(0.90f, 0.16f, 0.08f, 0f));
+                trail.TrailMaterial = copy;
+            }
+
+            // AnimationEvents milik pedang harus menunjuk trail ini
+            Drakkar.Examples.AnimationEvents[] events =
+                player.GetComponentsInChildren<Drakkar.Examples.AnimationEvents>(true);
+            for (int i = 0; i < events.Length; i++)
+            {
+                if (events[i] == null) continue;
+                if (events[i].Trail == null) events[i].Trail = trail;
+                events[i].enabled = true;
+            }
+
+            // pastikan trail mulai dari kondisi bersih (tidak menyala saat idle)
+            trail.Clear();
+        }
+
         public static void StripDemoTrail(GameObject go)
         {
             if (go == null) return;
@@ -253,6 +296,25 @@ namespace BloodSlasher.Mission
         public float tremble = 1.2f;        // getar kecil saat ketakutan
 
         private float _blend;               // 0 = tegak, 1 = menunduk
+
+        /// <summary>
+        /// Ambil rotasi badan SAAT INI sebagai dasar pose.
+        /// WAJIB dipanggil setelah NPC dihadapkan ke pemain (BeginFirstPerson),
+        /// karena Update() menulis transform.localRotation tiap frame — tanpa
+        /// sinkronisasi ini badan blacksmith kembali menghadap arah lamanya dan
+        /// dialog pemberian reward jadi tidak berhadapan dengan pemain.
+        /// </summary>
+        public void SyncBaseRotation()
+        {
+            _baseRot = transform.localRotation;
+        }
+
+        /// <summary>Hadapkan badan ke sebuah rotasi dunia (langsung, tanpa nunggu blend).</summary>
+        public void FaceWorld(Quaternion worldRotation)
+        {
+            transform.rotation = worldRotation;
+            _baseRot = transform.localRotation;
+        }
         private Transform[] _arms;
         private Quaternion[] _armRest;
         private Transform[] _legs;
@@ -260,6 +322,9 @@ namespace BloodSlasher.Mission
         private Transform[] _thighs;
         private Quaternion[] _thighRest;
         private Transform[] _feet;
+        private Transform _neck;
+        private Quaternion _neckRest;
+        private Quaternion _neckFear;
         private float _restFootY;
         private Vector3 _baseLocal;
         private Quaternion _baseRot;
@@ -269,7 +334,6 @@ namespace BloodSlasher.Mission
             // NpcPose tidak boleh ikut menggerakkan tulang yang sama.
             NpcPose pose = GetComponent<NpcPose>();
             if (pose != null) pose.enabled = false;
-
             // pose dasar dulu: tangan turun, lalu disimpan sebagai "rest"
             NpcRig.LowerArms(gameObject);
 
@@ -312,6 +376,31 @@ namespace BloodSlasher.Mission
                     _feet = new[] { lf, rf };
                     _restFootY = Mathf.Min(lf.position.y, rf.position.y);
                 }
+
+                // ------------------------------------------------------------
+                // KEPALA MENUNDUK.
+                // Rig Polytope punya sumbu lokal yang miring, jadi memakai
+                // "localRotation * Euler(x,0,0)" bisa memutar kepala ke samping.
+                // Di sini arah tulang leher->kepala diputar SEKALI dalam ruang
+                // dunia, lalu hasilnya disimpan sebagai rotasi lokal target.
+                // ------------------------------------------------------------
+                Transform neckB = anim.GetBoneTransform(HumanBodyBones.Neck);
+                Transform headB = anim.GetBoneTransform(HumanBodyBones.Head);
+                if (neckB != null && headB != null)
+                {
+                    _neck = neckB;
+                    _neckRest = neckB.localRotation;
+
+                    Vector3 toHead = headB.position - neckB.position;
+                    if (toHead.sqrMagnitude > 0.0001f)
+                    {
+                        Vector3 want = (Vector3.down + transform.forward * 0.45f).normalized;
+                        Quaternion world = Quaternion.FromToRotation(toHead.normalized, want);
+                        neckB.rotation = world * neckB.rotation;
+                        _neckFear = neckB.localRotation;
+                        neckB.localRotation = _neckRest;
+                    }
+                }
             }
 
             _blend = crouching ? 1f : 0f;   // langsung di pose yang benar
@@ -334,6 +423,14 @@ namespace BloodSlasher.Mission
                 Quaternion rTarget = _armRest[1] * Quaternion.Euler(-95f * _blend, 0f, -28f * _blend);
                 _arms[0].localRotation = Quaternion.Slerp(_arms[0].localRotation, lTarget, Time.unscaledDeltaTime * 8f);
                 _arms[1].localRotation = Quaternion.Slerp(_arms[1].localRotation, rTarget, Time.unscaledDeltaTime * 8f);
+            }
+
+            if (_neck != null)
+            {
+                // kepala menunduk ke bawah (pose takut), ikut getar sedikit
+                Quaternion want = Quaternion.Slerp(_neckRest, _neckFear, _blend);
+                if (crouching) want *= Quaternion.Euler(0f, 0f, shake * 0.25f);
+                _neck.localRotation = Quaternion.Slerp(_neck.localRotation, want, Time.unscaledDeltaTime * 8f);
             }
 
             if (_thighs != null)

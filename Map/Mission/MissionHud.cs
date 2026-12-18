@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.UI;
 using BloodSlasher.Story;
@@ -37,6 +38,22 @@ namespace BloodSlasher.Mission
 
         private Image _vignette;
         private Image _crosshair;
+        private Image _objectiveBg;
+        private Text _youDied;
+        private CanvasGroup _youDiedGroup;
+
+        // --- penunjuk arah objective (panah di sekitar tengah layar) ---
+        private const int ArrowMax = 12;
+
+        private readonly List<RectTransform> _arrowRoots = new List<RectTransform>();
+        private readonly List<CanvasGroup> _arrowGroups = new List<CanvasGroup>();
+        private readonly List<Vector3> _arrowTargets = new List<Vector3>();
+        private readonly List<Vector3> _arrowLive = new List<Vector3>();
+
+        private bool _arrowActive;
+        private bool _arrowDynamicEnemies;      // mis. semua monster misi 2 (bisa bergerak/mati)
+        private Transform _arrowPlayer;
+        private Camera _arrowCamera;
 
         private GameObject _titleCard;
         private Text _titleCardTitle, _titleCardSub;
@@ -58,10 +75,12 @@ namespace BloodSlasher.Mission
 
             BuildVignette();
             BuildCrosshair();
+            BuildObjectiveArrow();
             BuildObjective();
             BuildSubtitle();
             BuildPrompt();
             BuildTitleCard();
+            BuildYouDied();
 
             SetVisible(false);
         }
@@ -94,6 +113,225 @@ namespace BloodSlasher.Mission
             _crosshair.sprite = null;
         }
 
+        // ==================================================================
+        // Panah penunjuk arah objective
+        //
+        // Sebuah panah kecil berputar mengelilingi titik tengah layar dan selalu
+        // menghadap ke lokasi objective di dunia (mis. posisi blacksmith di
+        // mission 1). Dipakai supaya pemain tahu harus ke arah mana walau
+        // objective-nya tertutup bangunan.
+        // ==================================================================
+
+        private const float ArrowRadius = 178f;      // jarak panah dari titik tengah layar
+        private const float ArrowHideDistance = 3f;  // sudah di samping objective -> panah disembunyikan
+
+        private void BuildObjectiveArrow()
+        {
+            for (int i = 0; i < ArrowMax; i++)
+            {
+                GameObject root = new GameObject("ObjectiveArrow" + i, typeof(RectTransform));
+                root.transform.SetParent(_canvas.transform, false);
+                RectTransform rt = root.GetComponent<RectTransform>();
+                StoryUiStyle.Center(rt, Vector2.zero, new Vector2(8f, 8f));   // titik putar
+
+                CanvasGroup group = root.AddComponent<CanvasGroup>();
+                group.alpha = 0f;
+                group.blocksRaycasts = false;
+                group.interactable = false;
+
+                GameObject glyph = new GameObject("Glyph", typeof(RectTransform));
+                glyph.transform.SetParent(root.transform, false);
+                // panah ke-dua dst digeser sedikit keluar supaya tidak tumpuk
+                float radius = ArrowRadius + (i % 4) * 22f;
+                StoryUiStyle.Center(glyph.GetComponent<RectTransform>(), new Vector2(0f, radius),
+                                    new Vector2(52f, 52f));
+
+                Image img = glyph.AddComponent<Image>();
+                img.sprite = MissionIcons.ObjectiveArrow;
+                img.preserveAspect = true;
+                img.raycastTarget = false;
+                img.color = new Color(1f, 1f, 1f, 0.95f);
+
+                Shadow sh = glyph.AddComponent<Shadow>();
+                sh.effectColor = new Color(0f, 0f, 0f, 0.75f);
+                sh.effectDistance = new Vector2(1.5f, -1.5f);
+
+                root.SetActive(false);
+
+                _arrowRoots.Add(rt);
+                _arrowGroups.Add(group);
+            }
+        }
+
+        /// <summary>Nyalakan SATU panah penunjuk arah ke sebuah titik di dunia.</summary>
+        public void SetObjectiveArrow(Vector3 worldPos, Transform player, Camera cam)
+        {
+            _arrowTargets.Clear();
+            _arrowTargets.Add(worldPos);
+            _arrowDynamicEnemies = false;
+            _arrowPlayer = player;
+            _arrowCamera = cam;
+            _arrowActive = true;
+            ShowArrowRoots(1);
+        }
+
+        /// <summary>Nyalakan BANYAK panah sekaligus (mis. semua monster misi 2).</summary>
+        public void SetObjectiveArrows(List<Vector3> worldPositions, Transform player, Camera cam)
+        {
+            _arrowTargets.Clear();
+            if (worldPositions != null)
+                for (int i = 0; i < worldPositions.Count && i < ArrowMax; i++) _arrowTargets.Add(worldPositions[i]);
+
+            _arrowDynamicEnemies = false;
+            _arrowPlayer = player;
+            _arrowCamera = cam;
+            _arrowActive = _arrowTargets.Count > 0;
+            ShowArrowRoots(_arrowTargets.Count);
+        }
+
+        /// <summary>
+        /// Panah otomatis mengikuti SEMUA monster yang masih hidup (misi 2).
+        /// Dibaca tiap frame dari MissionDirector.EnemyTransforms, jadi monster
+        /// yang mati langsung hilang panahnya tanpa perlu diatur ulang.
+        /// </summary>
+        public void SetObjectiveArrowEnemies(Transform player, Camera cam)
+        {
+            _arrowTargets.Clear();
+            _arrowDynamicEnemies = true;
+            _arrowPlayer = player;
+            _arrowCamera = cam;
+            _arrowActive = true;
+            ShowArrowRoots(ArrowMax);
+        }
+
+        public void ClearObjectiveArrow()
+        {
+            _arrowActive = false;
+            _arrowDynamicEnemies = false;
+            _arrowTargets.Clear();
+            ShowArrowRoots(0);
+        }
+
+        /// <summary>Berapa panah yang benar-benar dipakai (debug / validasi).</summary>
+        public int ActiveArrowCount
+        {
+            get
+            {
+                int n = 0;
+                for (int i = 0; i < _arrowGroups.Count; i++)
+                    if (_arrowGroups[i] != null && _arrowGroups[i].alpha > 0.3f) n++;
+                return n;
+            }
+        }
+
+        private void ShowArrowRoots(int count)
+        {
+            for (int i = 0; i < _arrowRoots.Count; i++)
+            {
+                if (_arrowRoots[i] == null) continue;
+                bool on = _arrowActive && i < count;
+                if (_arrowRoots[i].gameObject.activeSelf != on)
+                    _arrowRoots[i].gameObject.SetActive(on);
+                if (!on && _arrowGroups[i] != null) _arrowGroups[i].alpha = 0f;
+            }
+        }
+
+        private void SetArrowAlpha(int index, float target)
+        {
+            if (index < 0 || index >= _arrowGroups.Count) return;
+            CanvasGroup g = _arrowGroups[index];
+            if (g == null) return;
+            if (Mathf.Abs(g.alpha - target) < 0.01f) return;   // hindari canvas rebuild
+            g.alpha = target;
+        }
+
+        /// <summary>Isi _arrowLive dengan posisi target yang aktif sekarang.</summary>
+        private int CollectArrowTargets()
+        {
+            _arrowLive.Clear();
+
+            if (_arrowDynamicEnemies)
+            {
+                List<Transform> enemies = MissionDirector.EnemyTransforms;
+                for (int i = 0; i < enemies.Count && _arrowLive.Count < ArrowMax; i++)
+                {
+                    Transform t = enemies[i];
+                    if (t == null || !t.gameObject.activeInHierarchy) continue;
+
+                    EPCombat.Health hp = t.GetComponent<EPCombat.Health>();
+                    if (hp != null && hp.IsDead) continue;
+
+                    _arrowLive.Add(t.position);
+                }
+                return _arrowLive.Count;
+            }
+
+            for (int i = 0; i < _arrowTargets.Count && i < ArrowMax; i++) _arrowLive.Add(_arrowTargets[i]);
+            return _arrowLive.Count;
+        }
+
+        private void UpdateObjectiveArrow()
+        {
+            if (_arrowRoots.Count == 0) return;
+
+            if (!_arrowActive || !IsVisible)
+            {
+                for (int i = 0; i < _arrowGroups.Count; i++) SetArrowAlpha(i, 0f);
+                return;
+            }
+
+            Camera cam = _arrowCamera != null ? _arrowCamera : Camera.main;
+            if (cam == null)
+            {
+                for (int i = 0; i < _arrowGroups.Count; i++) SetArrowAlpha(i, 0f);
+                return;
+            }
+
+            int count = CollectArrowTargets();
+            float cx = Screen.width * 0.5f;
+            float cy = Screen.height * 0.5f;
+
+            for (int i = 0; i < _arrowRoots.Count; i++)
+            {
+                if (i >= count)
+                {
+                    SetArrowAlpha(i, 0f);
+                    continue;
+                }
+
+                Vector3 target = _arrowLive[i];
+
+                // sudah sampai di target -> panah itu tidak perlu
+                if (_arrowPlayer != null)
+                {
+                    Vector3 a = _arrowPlayer.position;
+                    Vector3 b = target;
+                    a.y = 0f; b.y = 0f;
+                    if (Vector3.Distance(a, b) < ArrowHideDistance)
+                    {
+                        SetArrowAlpha(i, 0f);
+                        continue;
+                    }
+                }
+
+                Vector3 sp = cam.WorldToScreenPoint(target + Vector3.up * 1.35f);
+                Vector2 dir = new Vector2(sp.x - cx, sp.y - cy);
+                bool behind = sp.z < 0f;                 // target di belakang kamera
+                if (behind) dir = -dir;
+                if (dir.sqrMagnitude < 1f) dir = Vector2.up;
+
+                float angle = Mathf.Atan2(dir.y, dir.x) * Mathf.Rad2Deg;
+                _arrowRoots[i].localRotation = Quaternion.Euler(0f, 0f, angle - 90f);
+
+                // target terlihat langsung di layar -> panah agak transparan
+                bool onScreen = !behind
+                                && sp.x > Screen.width * 0.12f && sp.x < Screen.width * 0.88f
+                                && sp.y > Screen.height * 0.12f && sp.y < Screen.height * 0.88f;
+
+                SetArrowAlpha(i, onScreen ? 0.40f : 1f);
+            }
+        }
+
         private void BuildObjective()
         {
             _objectivePanel = new GameObject("ObjectivePanel", typeof(RectTransform));
@@ -102,6 +340,22 @@ namespace BloodSlasher.Mission
             RectTransform rt = _objectivePanel.GetComponent<RectTransform>();
             // Pojok KIRI ATAS (permintaan: font misi di kiri, bukan kanan)
             StoryUiStyle.Place(rt, new Vector2(0f, 1f), new Vector2(44f, -40f), new Vector2(520f, 210f));
+
+            // ---- LATAR KOTAK HITAM transparan ----
+            // Tanpa ini teks objective tenggelam di atas rumput/bangunan desa.
+            // Ukuran mengikuti blok teks: chapter (y=0) sampai hint (y=-288),
+            // plus garis merah di x=-26. Opacity 42% (permintaan 30-50%).
+            GameObject bgGo = new GameObject("Bg", typeof(RectTransform));
+            bgGo.transform.SetParent(_objectivePanel.transform, false);
+            RectTransform brt = bgGo.GetComponent<RectTransform>();
+            brt.anchorMin = new Vector2(0f, 1f);
+            brt.anchorMax = new Vector2(0f, 1f);
+            brt.pivot = new Vector2(0f, 1f);
+            brt.anchoredPosition = new Vector2(-46f, 14f);
+            brt.sizeDelta = new Vector2(604f, 322f);
+            _objectiveBg = bgGo.AddComponent<Image>();
+            _objectiveBg.color = new Color(0f, 0f, 0f, 0.42f);
+            _objectiveBg.raycastTarget = false;
 
             // garis merah di sisi kiri sebagai penanda misi aktif
             GameObject accent = new GameObject("Accent", typeof(RectTransform));
@@ -349,6 +603,48 @@ namespace BloodSlasher.Mission
             if (_prompt != null) _prompt.text = text ?? string.Empty;
         }
 
+        // ==================================================================
+        // YOU DIED — tulisan besar di tengah atas layar
+        // ==================================================================
+
+        private void BuildYouDied()
+        {
+            _youDied = StoryUiStyle.MakeText(_canvas.transform, "YouDied", MissionText.YouDied,
+                                             118, new Color(0.72f, 0.06f, 0.05f, 1f),
+                                             TextAnchor.MiddleCenter);
+            _youDied.fontStyle = FontStyle.Bold;
+            StoryUiStyle.Center(_youDied.rectTransform, new Vector2(0f, 300f), new Vector2(1500f, 150f));
+
+            Shadow sh = _youDied.gameObject.AddComponent<Shadow>();
+            sh.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            sh.effectDistance = new Vector2(3f, -3f);
+
+            _youDiedGroup = _youDied.gameObject.AddComponent<CanvasGroup>();
+            _youDiedGroup.alpha = 0f;
+        }
+
+        /// <summary>Tampilkan tulisan "YOU DIED" (dipanggil saat pemain mati).</summary>
+        public void ShowYouDied()
+        {
+            if (_youDiedGroup == null) return;
+            StopYouDiedRoutine();
+            _youDiedRoutine = StartCoroutine(FadeGroup(_youDiedGroup, _youDiedGroup.alpha, 1f, 0.35f));
+        }
+
+        public void HideYouDied()
+        {
+            if (_youDiedGroup == null) return;
+            StopYouDiedRoutine();
+            _youDiedRoutine = StartCoroutine(FadeGroup(_youDiedGroup, _youDiedGroup.alpha, 0f, 0.3f));
+        }
+
+        private Coroutine _youDiedRoutine;
+
+        private void StopYouDiedRoutine()
+        {
+            if (_youDiedRoutine != null) { StopCoroutine(_youDiedRoutine); _youDiedRoutine = null; }
+        }
+
         public void ShowTitleCard(string title, string sub, float hold)
         {
             if (_titleRoutine != null) StopCoroutine(_titleRoutine);
@@ -407,6 +703,8 @@ namespace BloodSlasher.Mission
                     _crosshair.enabled = show;
                 }
             }
+
+            UpdateObjectiveArrow();
         }
     }
 }

@@ -78,6 +78,11 @@ namespace BloodSlasher.Mission
             // kamera menu yang mungkin masih hidup di scene.
             _cam.depth = 10f;
 
+            // Tag MainCamera supaya Camera.main menunjuk kamera gameplay.
+            // Diperlukan health bar musuh (billboard) & efek yang mencari kamera
+            // utama; kamera menu dimatikan di EnterWorldView jadi tidak bentrok.
+            _cam.tag = "MainCamera";
+
             if (_cam.GetComponent<AudioListener>() == null)
                 gameObject.AddComponent<AudioListener>();
 

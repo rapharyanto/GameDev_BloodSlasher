@@ -252,11 +252,19 @@ namespace BloodSlasher.Mission
             shape.rotation = new Vector3(-90f, 0f, 0f);     // kerucut mengarah ke atas
 
             // bara bergerak sedikit keluar sambil naik -> terlihat hidup
+            //
+            // BUG YANG DIPERBAIKI: dulu dipakai vel.radial (mode TwoConstants)
+            // sementara vel.x / vel.z masih Constant. Unity menolak campuran mode
+            // itu dan melempar error "Particle Velocity must all be in the same
+            // mode" tepat saat Ancestral Blood Charm dipakai di misi 2.
+            // Sekarang x, y, z memakai mode yang SAMA (TwoConstants); dorongan
+            // radial diganti lewat bentuk kerucut + sedikit sebaran x/z.
             ParticleSystem.VelocityOverLifetimeModule vel = ps.velocityOverLifetime;
             vel.enabled = true;
             vel.space = ParticleSystemSimulationSpace.Local;
-            vel.radial = new ParticleSystem.MinMaxCurve(0.25f, 0.55f);
+            vel.x = new ParticleSystem.MinMaxCurve(-0.12f, 0.12f);
             vel.y = new ParticleSystem.MinMaxCurve(0.15f, 0.5f);
+            vel.z = new ParticleSystem.MinMaxCurve(-0.12f, 0.12f);
 
             // warna: putih-kuning di dasar -> oranye -> merah -> hilang
             ParticleSystem.ColorOverLifetimeModule col = ps.colorOverLifetime;

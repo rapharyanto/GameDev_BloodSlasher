@@ -18,9 +18,12 @@ public class MID_Player : MonoBehaviour
 
     [Header("Attack Settings")]
     public float baseAttackDuration = 0.5f; // Durasi asli klip animasi tebasan pedang (detik)
-    
-    [Tooltip("Attack Speed dalam persen. Contoh: 100 = Normal (100%), 150 = +50% (150%), 200 = 2x lipat (200%)")]
-    public float attackSpeedPercent = 400f; // Default 100% (Kecepatan Normal)
+
+    [Tooltip("Attack Speed dalam persen. 100 = NORMAL (kecepatan asli klip). " +
+             "125 = 25% lebih cepat, 200 = 2x lipat. Nilai ini dikirim ke parameter " +
+             "Animator 'AttackSpeed' dan dipakai state slash untuk mempercepat klip — " +
+             "jadi menaikkan angka ini BENAR-BENAR mempercepat ayunan pedang.")]
+    public float attackSpeedPercent = 100f;
 
     [Header("Air Attack Settings")]
     public float airAttackHoverForce = 2f;  // Gaya tahanan/dorongan ringan saat menebas di udara
@@ -216,17 +219,52 @@ public class MID_Player : MonoBehaviour
     }
 
     // --- FUNGSI BUFF / DEBUFF ITEM ---
-    
-    // Panggil fungsi ini untuk nambah attack speed (misal: AddAttackSpeed(10f) untuk +10%)
+
+    /// <summary>
+    /// Menambah attack speed secara PERSENTASE dari nilai sekarang.
+    /// AddAttackSpeed(25) = +25% lebih cepat (100 -> 125 -> 156.25 -> ...).
+    ///
+    /// Kenapa perkalian, bukan penjumlahan: dulu fungsinya cuma
+    /// `attackSpeedPercent += 25`, jadi di atas angka besar (mis. 400)
+    /// tambahan 25 itu cuma ~6% dan pemain tidak merasakan apa-apa.
+    /// </summary>
     public void AddAttackSpeed(float percentAmount)
     {
-        attackSpeedPercent += percentAmount;
+        float factor = 1f + (percentAmount / 100f);
+        if (factor <= 0f) factor = 0.01f;
+        attackSpeedPercent = Mathf.Clamp(attackSpeedPercent * factor, MinAttackSpeedPercent, MaxAttackSpeedPercent);
+        PushAttackSpeedToAnimator();
     }
 
-    // Panggil fungsi ini untuk ngurangin/reset attack speed
+    /// <summary>Mengurangi attack speed secara persentase (mis. RemoveAttackSpeed(10) = -10%).</summary>
     public void RemoveAttackSpeed(float percentAmount)
     {
-        attackSpeedPercent -= percentAmount;
+        float factor = 1f - (percentAmount / 100f);
+        if (factor <= 0f) factor = 0.01f;
+        attackSpeedPercent = Mathf.Clamp(attackSpeedPercent * factor, MinAttackSpeedPercent, MaxAttackSpeedPercent);
+        PushAttackSpeedToAnimator();
+    }
+
+    [Tooltip("Batas bawah attack speed (100 = tidak boleh lebih lambat dari normal).")]
+    public float MinAttackSpeedPercent = 100f;
+
+    [Tooltip("Batas atas attack speed supaya animasi tidak pecah (400 = maksimal 4x).")]
+    public float MaxAttackSpeedPercent = 400f;
+
+    /// <summary>
+    /// Kirim nilai attack speed sekarang ke parameter Animator "AttackSpeed".
+    /// Tanpa ini, mengubah attackSpeedPercent tidak berpengaruh apa pun.
+    /// </summary>
+    public void PushAttackSpeedToAnimator()
+    {
+        if (_animator == null) _animator = GetComponent<Animator>();
+        if (_animator == null) _animator = GetComponentInChildren<Animator>();
+
+        // Animator di objek non-aktif (mis. MissionPlayer disembunyikan di menu)
+        // menuliskan "Animator is not playing an AnimatorController" ke Console.
+        // Nilainya tetap dikirim ulang saat pemain aktif dan menyerang.
+        if (_animator != null && _animator.isActiveAndEnabled)
+            _animator.SetFloat(AttackSpeedHash, AnimatorAttackSpeed);
     }
 
     void Update()

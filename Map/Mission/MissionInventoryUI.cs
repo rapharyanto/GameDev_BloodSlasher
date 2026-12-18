@@ -72,13 +72,24 @@ namespace BloodSlasher.Mission
             _root.transform.SetParent(_canvas.transform, false);
 
             RectTransform rt = _root.GetComponent<RectTransform>();
-            StoryUiStyle.Place(rt, new Vector2(1f, 0.5f), new Vector2(-52f, 40f), new Vector2(190f, 420f));
+            StoryUiStyle.Place(rt, new Vector2(1f, 0.5f), new Vector2(-52f, 40f), new Vector2(200f, 470f));
+
+            // ---- label "TAB" di ATAS ikon tas ----
+            // Supaya pemain tahu tombol mana yang membuka tas.
+            Text tab = StoryUiStyle.MakeText(_root.transform, "TabLabel", MissionText.BagTabKey,
+                                             34, StoryUiStyle.Gold, TextAnchor.MiddleCenter);
+            StoryUiStyle.Place(tab.rectTransform, new Vector2(0.5f, 1f), new Vector2(0f, 2f),
+                               new Vector2(160f, 40f));
+
+            Shadow tabShadow = tab.gameObject.AddComponent<Shadow>();
+            tabShadow.effectColor = new Color(0f, 0f, 0f, 0.9f);
+            tabShadow.effectDistance = new Vector2(2f, -2f);
 
             // ikon tas
             GameObject iconGo = new GameObject("BackpackIcon", typeof(RectTransform));
             iconGo.transform.SetParent(_root.transform, false);
             RectTransform irt = iconGo.GetComponent<RectTransform>();
-            StoryUiStyle.Place(irt, new Vector2(0.5f, 1f), new Vector2(0f, 0f), new Vector2(96f, 96f));
+            StoryUiStyle.Place(irt, new Vector2(0.5f, 1f), new Vector2(0f, -46f), new Vector2(92f, 92f));
 
             Image icon = iconGo.AddComponent<Image>();
             icon.sprite = MissionIcons.Backpack;
@@ -98,7 +109,8 @@ namespace BloodSlasher.Mission
             GameObject slots = new GameObject("Slots", typeof(RectTransform));
             slots.transform.SetParent(_root.transform, false);
             _slotsRoot = slots.GetComponent<RectTransform>();
-            StoryUiStyle.Place(_slotsRoot, new Vector2(0.5f, 1f), new Vector2(0f, -108f), new Vector2(190f, 300f));
+            StoryUiStyle.Place(_slotsRoot, new Vector2(0.5f, 1f), new Vector2(0f, -152f),
+                               new Vector2(200f, 4 * SlotRowHeight + 24f));
 
             // LATAR GELAP untuk isi tas: sebelumnya transparan penuh sehingga
             // item tidak terbaca di atas dunia 3D. Warna & kepekatan disamakan
@@ -109,19 +121,152 @@ namespace BloodSlasher.Mission
             brt.anchorMin = new Vector2(0f, 0f);
             brt.anchorMax = new Vector2(1f, 1f);
             brt.pivot = new Vector2(0.5f, 0.5f);
-            brt.offsetMin = new Vector2(-16f, -16f);
-            brt.offsetMax = new Vector2(16f, 16f);
+            brt.offsetMin = new Vector2(-10f, -10f);
+            brt.offsetMax = new Vector2(10f, 10f);
 
             Image bgImg = bg.AddComponent<Image>();
-            bgImg.color = new Color(0.02f, 0.02f, 0.03f, 0.88f);   // hampir pekat
+            bgImg.color = new Color(0.02f, 0.02f, 0.03f, 0.72f);
             bgImg.raycastTarget = false;
 
             Outline bgOutline = bg.AddComponent<Outline>();
             bgOutline.effectColor = new Color(0.62f, 0.18f, 0.16f, 0.75f);   // garis merah tipis
             bgOutline.effectDistance = new Vector2(1f, -1f);
 
+            // 4 kotak slot (nomor 1..4) — TETAP ada walau masih kosong
+            BuildSlots();
+
             // isi tas TERSEMBUNYI sampai logonya dipencet
             slots.SetActive(false);
+        }
+
+        // ==================================================================
+        // 4 kotak slot dengan nomor 1..4
+        // ==================================================================
+
+        private const int SlotCount = 4;
+        private const float SlotRowHeight = 82f;
+
+        private class SlotVisual
+        {
+            public GameObject root;
+            public Image icon;
+            public Text count;
+            public Image frame;
+            public Text number;
+        }
+
+        private readonly List<SlotVisual> _slots = new List<SlotVisual>();
+
+        private void BuildSlots()
+        {
+            Color frameIdle = new Color(0.10f, 0.09f, 0.10f, 0.85f);
+            Color outline = new Color(0.62f, 0.18f, 0.16f, 0.85f);
+
+            for (int i = 0; i < SlotCount; i++)
+            {
+                GameObject slot = new GameObject("Slot" + (i + 1), typeof(RectTransform));
+                slot.transform.SetParent(_slotsRoot, false);
+
+                RectTransform srt = slot.GetComponent<RectTransform>();
+                StoryUiStyle.Place(srt, new Vector2(0.5f, 1f),
+                                   new Vector2(0f, 12f - i * SlotRowHeight),
+                                   new Vector2(190f, SlotRowHeight - 6f));
+
+                // ---- nomor slot di SISI KIRI kotak ----
+                Text number = StoryUiStyle.MakeText(slot.transform, "Number", (i + 1).ToString(),
+                                                    30, StoryUiStyle.Gold, TextAnchor.MiddleCenter);
+                StoryUiStyle.Center(number.rectTransform, new Vector2(-68f, 0f), new Vector2(40f, 40f));
+
+                // ---- kotak slot ----
+                GameObject frameGo = new GameObject("Frame", typeof(RectTransform));
+                frameGo.transform.SetParent(slot.transform, false);
+                StoryUiStyle.Center(frameGo.GetComponent<RectTransform>(), new Vector2(8f, 0f),
+                                    new Vector2(74f, 74f));
+
+                Image frame = frameGo.AddComponent<Image>();
+                frame.color = frameIdle;
+                frame.raycastTarget = true;
+
+                Outline frameOutline = frameGo.AddComponent<Outline>();
+                frameOutline.effectColor = outline;
+                frameOutline.effectDistance = new Vector2(1f, -1f);
+
+                // ---- ikon item di dalam kotak ----
+                GameObject iconGo = new GameObject("Icon", typeof(RectTransform));
+                iconGo.transform.SetParent(frameGo.transform, false);
+                StoryUiStyle.Center(iconGo.GetComponent<RectTransform>(), Vector2.zero,
+                                    new Vector2(58f, 58f));
+
+                Image icon = iconGo.AddComponent<Image>();
+                icon.preserveAspect = true;
+                icon.raycastTarget = false;
+                icon.enabled = false;                 // kosong = tanpa ikon
+
+                // ---- jumlah item (x2) di pojok kanan bawah kotak ----
+                Text count = StoryUiStyle.MakeText(frameGo.transform, "Count", string.Empty,
+                                                   20, StoryUiStyle.Cream, TextAnchor.LowerRight);
+                StoryUiStyle.Place(count.rectTransform, new Vector2(1f, 0f), new Vector2(-5f, 3f),
+                                   new Vector2(50f, 24f));
+
+                Shadow cs = count.gameObject.AddComponent<Shadow>();
+                cs.effectColor = new Color(0f, 0f, 0f, 0.95f);
+                cs.effectDistance = new Vector2(1.5f, -1.5f);
+
+                // ---- klik kotak = pakai item di slot itu ----
+                int slotIndex = i;
+                UnityEngine.UI.Button btn = frameGo.AddComponent<UnityEngine.UI.Button>();
+                btn.transition = UnityEngine.UI.Selectable.Transition.None;
+                btn.targetGraphic = frame;
+                btn.onClick.AddListener(delegate
+                {
+                    MissionItem item = ItemAtSlot(slotIndex);
+                    if (Count(item) <= 0) return;      // slot kosong: tidak ada efek
+                    PlayClick();
+                    if (onUseItem != null) onUseItem(item);
+                });
+
+                SlotVisual v = new SlotVisual();
+                v.root = slot;
+                v.icon = icon;
+                v.count = count;
+                v.frame = frame;
+                v.number = number;
+                _slots.Add(v);
+            }
+
+            RefreshSlots();
+        }
+
+        /// <summary>Item yang menempati nomor slot (1..4). Slot 4 selalu kosong.</summary>
+        public MissionItem ItemAtSlot(int slotIndex)
+        {
+            if (slotIndex < 0 || slotIndex > 2) return MissionItem.HealingBrew;   // slot 4 = cadangan
+            return (MissionItem)slotIndex;
+        }
+
+        /// <summary>Perbarui ikon + jumlah di keempat kotak sesuai isi tas.</summary>
+        private void RefreshSlots()
+        {
+            for (int i = 0; i < _slots.Count; i++)
+            {
+                SlotVisual v = _slots[i];
+                if (v == null || v.icon == null) continue;
+
+                int slotIndex = i;
+                MissionItem item = ItemAtSlot(slotIndex);
+                int n = (slotIndex <= 2) ? Count(item) : 0;
+
+                bool owned = n > 0;
+                v.icon.enabled = owned;
+                if (owned) v.icon.sprite = IconFor(item);
+
+                if (v.count != null) v.count.text = n > 1 ? "x" + n : string.Empty;
+
+                if (v.frame != null)
+                    v.frame.color = owned
+                        ? new Color(0.16f, 0.10f, 0.10f, 0.92f)
+                        : new Color(0.10f, 0.09f, 0.10f, 0.55f);
+            }
         }
 
         /// <summary>Buka/tutup isi tas (dipanggil dari klik logo tas).</summary>
@@ -132,7 +277,7 @@ namespace BloodSlasher.Mission
 
             bool open = !_slotsRoot.gameObject.activeSelf;
             _slotsRoot.gameObject.SetActive(open);
-            if (open) ReflowSlots();
+            if (open) RefreshSlots();
         }
 
         // ------------------------------------------------------------------
@@ -245,20 +390,11 @@ namespace BloodSlasher.Mission
             _counts.TryGetValue(item, out n);
             _counts[item] = n + 1;
 
-            if (!_items.Contains(item))
-            {
-                _items.Add(item);
-                BuildSlot(item);
-            }
-            else
-            {
-                // slot sudah ada: cukup perbarui angka di label
-                GameObject go;
-                if (_slotObjects.TryGetValue(item, out go) && go != null) UpdateSlotLabel(item, go);
-            }
+            if (!_items.Contains(item)) _items.Add(item);
+            RefreshSlots();
         }
 
-        /// <summary>Mengurangi satu item. Slot hilang kalau jumlahnya habis.</summary>
+        /// <summary>Mengurangi satu item. Slot jadi kosong kalau jumlahnya habis.</summary>
         public bool Remove(MissionItem item)
         {
             int n;
@@ -266,37 +402,10 @@ namespace BloodSlasher.Mission
 
             n--;
             _counts[item] = n;
+            if (n <= 0) _items.Remove(item);
 
-            GameObject go;
-            bool hasSlot = _slotObjects.TryGetValue(item, out go) && go != null;
-
-            if (n <= 0)
-            {
-                _items.Remove(item);
-                if (hasSlot)
-                {
-                    Destroy(go);
-                    _slotObjects.Remove(item);
-                }
-                ReflowSlots();
-                return true;
-            }
-
-            if (hasSlot) UpdateSlotLabel(item, go);
+            RefreshSlots();
             return true;
-        }
-
-        /// <summary>Label slot: nama item + jumlah ("Healing Potion  x3").</summary>
-        private void UpdateSlotLabel(MissionItem item, GameObject slot)
-        {
-            if (slot == null) return;
-
-            Transform t = slot.transform.Find("Label");
-            Text label = t != null ? t.GetComponent<Text>() : null;
-            if (label == null) return;
-
-            int n = Count(item);
-            label.text = n > 1 ? NameFor(item) + "  x" + n : NameFor(item);
         }
 
         public static Sprite IconFor(MissionItem item)
@@ -318,75 +427,6 @@ namespace BloodSlasher.Mission
             if (item == MissionItem.Flintstone) return MissionText.FlintstoneDesc;
             if (item == MissionItem.BloodCharm) return MissionText.CharmDesc;
             return MissionText.PotionDesc;
-        }
-
-        private void BuildSlot(MissionItem item)
-        {
-            GameObject slot = new GameObject("Slot_" + item, typeof(RectTransform));
-            slot.transform.SetParent(_slotsRoot, false);
-
-            RectTransform rt = slot.GetComponent<RectTransform>();
-            rt.anchorMin = new Vector2(0.5f, 1f);
-            rt.anchorMax = new Vector2(0.5f, 1f);
-            rt.pivot = new Vector2(0.5f, 1f);
-            rt.sizeDelta = new Vector2(96f, 108f);
-
-            GameObject iconGo = new GameObject("Icon", typeof(RectTransform));
-            iconGo.transform.SetParent(slot.transform, false);
-            RectTransform irt = iconGo.GetComponent<RectTransform>();
-            irt.anchorMin = new Vector2(0.5f, 1f);
-            irt.anchorMax = new Vector2(0.5f, 1f);
-            irt.pivot = new Vector2(0.5f, 1f);
-            irt.anchoredPosition = Vector2.zero;
-            irt.sizeDelta = new Vector2(80f, 80f);
-
-            Image img = iconGo.AddComponent<Image>();
-            img.sprite = IconFor(item);
-            img.preserveAspect = true;
-            img.raycastTarget = false;
-
-            Text label = StoryUiStyle.MakeText(slot.transform, "Label", NameFor(item), 17,
-                                               StoryUiStyle.CreamDim, TextAnchor.UpperCenter);
-            StoryUiStyle.Place(label.rectTransform, new Vector2(0.5f, 0f), new Vector2(0f, 0f),
-                               new Vector2(190f, 26f));
-
-            // ---- area klik: klik slot = pakai item ----
-            GameObject hit = new GameObject("Hit", typeof(RectTransform));
-            hit.transform.SetParent(slot.transform, false);
-            StoryUiStyle.Stretch(hit.GetComponent<RectTransform>());
-
-            Image hitImg = hit.AddComponent<Image>();
-            hitImg.color = new Color(0f, 0f, 0f, 0.001f);
-            hitImg.raycastTarget = true;
-
-            Button btn = hit.AddComponent<Button>();
-            btn.transition = Selectable.Transition.None;
-            btn.targetGraphic = hitImg;
-
-            MissionItem captured = item;
-            btn.onClick.AddListener(delegate
-            {
-                PlayClick();
-                if (onUseItem != null) onUseItem(captured);
-            });
-
-            _slotObjects[item] = slot;
-            UpdateSlotLabel(item, slot);
-            ReflowSlots();
-        }
-
-        private void ReflowSlots()
-        {
-            if (_slotsRoot == null) return;
-            float y = 0f;
-            for (int i = 0; i < _items.Count; i++)
-            {
-                GameObject go;
-                if (!_slotObjects.TryGetValue(_items[i], out go) || go == null) continue;
-                RectTransform rt = go.GetComponent<RectTransform>();
-                rt.anchoredPosition = new Vector2(0f, y);
-                y -= 112f;
-            }
         }
 
         // ==================================================================

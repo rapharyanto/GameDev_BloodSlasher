@@ -39,6 +39,15 @@ namespace BloodSlasher.Story
         [Tooltip("Setiap karakter yang diketik membunyikan SFX (1 = semua karakter).")]
         [Range(1, 6)] public int typeEveryNthChar = 1;
 
+        [Tooltip("Klip 'klik' pendek untuk tiap huruf. Kalau kosong, dipakai " +
+                 "Resources/Story/type_click. JANGAN diisi klip panjang: PlayOneShot " +
+                 "per huruf pada klip 28 detik (keyboard_typing) membuat puluhan suara " +
+                 "menumpuk dan terus berbunyi sampai gameplay.")]
+        public AudioClip typeClickClip;
+
+        [Tooltip("Jarak minimum antar bunyi ketikan (detik) supaya tidak menumpuk.")]
+        public float typeClickMinGap = 0.045f;
+
         [Tooltip("Rentang pitch acak supaya bunyi ketikan tidak monoton.")]
         public float typePitchMin = 0.94f;
         public float typePitchMax = 1.10f;
@@ -69,6 +78,10 @@ namespace BloodSlasher.Story
                 rootGroup.blocksRaycasts = visible;
                 rootGroup.interactable = visible;
             }
+
+            // Narasi disembunyikan (mis. saat masuk gameplay / ending): tidak boleh
+            // ada satu pun suara ketikan yang masih berbunyi.
+            if (!visible) StopTypingSfx();
         }
 
         public void ClearText()
@@ -121,22 +134,29 @@ namespace BloodSlasher.Story
             float perChar = 1f / Mathf.Max(1f, charsPerSecond);
             int i = 0;
 
+            // BUG LAMA (suara ketikan berlanjut sampai gameplay):
+            // typeSource diberi klip keyboard_typing yang panjangnya 28 DETIK,
+            // lalu PlayOneShot dipanggil untuk setiap huruf (~42 kali per detik).
+            // Hasilnya ratusan suara 28 detik saling menumpuk: suaranya tidak bisa
+            // berhenti saat narasi selesai dan ikut terbawa masuk ke gameplay.
+            // Sekarang: hanya klip pendek (type_click, 0.075 s), ada jarak minimum
+            // antar bunyi, dan semua suara dimatikan begitu pengetikan selesai.
+            AudioClip click = ResolveTypeClickClip();
+            float nextClickAt = 0f;
+
             while (i < body.Length)
             {
                 char c = body[i];
                 bodyLabel.text = body.Substring(0, i + 1);
                 i++;
 
-                // Bunyi ketikan mengikuti SETIAP karakter yang muncul (spasi
-                // dilewati supaya tidak jadi desis). Volume dinaikkan dan pitch
-                // divariasikan agar tetap jelas di atas suara hujan.
-                if (!char.IsWhiteSpace(c) && typeSource != null && typeSource.clip != null)
+                if (!char.IsWhiteSpace(c) && click != null && typeSource != null)
                 {
-                    if (i % Mathf.Max(1, typeEveryNthChar) == 0)
+                    if (i % Mathf.Max(1, typeEveryNthChar) == 0 && Time.unscaledTime >= nextClickAt)
                     {
+                        nextClickAt = Time.unscaledTime + Mathf.Max(0.01f, typeClickMinGap);
                         typeSource.pitch = Random.Range(typePitchMin, typePitchMax);
-                        typeSource.volume = typeVolume;
-                        typeSource.PlayOneShot(typeSource.clip, typeVolume);
+                        typeSource.PlayOneShot(click, typeVolume);
                     }
                 }
 
@@ -144,6 +164,42 @@ namespace BloodSlasher.Story
                 if (PauseChars.Contains(c)) wait += punctuationPause;
                 yield return new WaitForSecondsRealtime(wait);
             }
+
+            // Tidak ada suara ketikan yang boleh hidup setelah teks selesai.
+            StopTypingSfx();
+        }
+
+        /// <summary>
+        /// Klip klik pendek untuk pengetikan. Klip yang terlalu panjang (> 0.5 s)
+        /// ditolak supaya bug "suara ketikan tidak berhenti" tidak bisa kembali
+        /// hanya karena Inspector diisi klip ambience.
+        /// </summary>
+        private AudioClip ResolveTypeClickClip()
+        {
+            if (typeClickClip != null && typeClickClip.length <= 0.5f) return typeClickClip;
+
+            if (typeClickClip != null)
+                Debug.LogWarning("[Story] typeClickClip '" + typeClickClip.name + "' panjangnya " +
+                                 typeClickClip.length.ToString("F1") + "s; dipakai Story/type_click.");
+
+            if (_resolvedClick != null) return _resolvedClick;
+            _resolvedClick = Resources.Load<AudioClip>("Story/type_click");
+            if (_resolvedClick == null)
+                Debug.LogWarning("[Story] Resources/Story/type_click tidak ditemukan; ketikan tanpa suara.");
+            return _resolvedClick;
+        }
+
+        private AudioClip _resolvedClick;
+
+        /// <summary>
+        /// Matikan SEMUA suara ketikan yang sedang berbunyi (PlayOneShot membuat
+        /// banyak voice pada satu AudioSource; AudioSource.Stop mematikan semuanya).
+        /// </summary>
+        public void StopTypingSfx()
+        {
+            if (typeSource == null) return;
+            typeSource.Stop();
+            typeSource.pitch = 1f;
         }
 
         // ------------------------------------------------------------------

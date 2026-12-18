@@ -46,13 +46,25 @@ namespace BloodSlasher.Mission
         // ------------------------------------------------------------------
 
         public const string FlintstoneName = "Runic Flintstone";
-        public const string FlintstoneDesc = "A plain stone veined with living fire. Keeps a cold blade burning.";
+        public const string FlintstoneDesc = "+25% ATTACK SPEED. The blade burns hotter and swings faster.";
 
         public const string CharmName = "Ancestral Blood Charm";
-        public const string CharmDesc = "A ward of the ancestors. Weakens the King's curse.";
+        public const string CharmDesc = "+100% ATTACK DAMAGE (x2). Breaks the King's curse on his flesh.";
 
         public const string PotionName = "Healing Potion";
         public const string PotionDesc = "Press Q to drink. Restores 60 health.";
+
+        // ------------------------------------------------------------------
+        // Label status buff (panel kiri-tengah + teks besar saat item dipakai)
+        // ------------------------------------------------------------------
+
+        public const string BuffFlintValue = "+25% ATTACK SPEED";
+        public const string BuffFlintSource = "Runic Flintstone";
+
+        public const string BuffCharmValue = "DAMAGE x2  (+100%)";
+        public const string BuffCharmSource = "Ancestral Blood Charm";
+
+        public const string BuffHeader = "BLESSINGS";
 
         public const string ReceiveHeader = "YOU RECEIVE";
 
@@ -109,6 +121,9 @@ namespace BloodSlasher.Mission
         public const string CounterFormat = "{0} / {1}";
         public const string MonstersLeft = "monsters remain";
 
+        /// <summary>Tulisan besar di tengah atas layar saat pemain mati.</summary>
+        public const string YouDied = "YOU DIED";
+
         // Pause menu
         public const string PauseTitle = "PAUSED";
         public const string PauseResume = "RESUME";
@@ -131,7 +146,11 @@ namespace BloodSlasher.Mission
         // ------------------------------------------------------------------
 
         public const string BagPrompt = "Press  B  to open the backpack";
-        public const string BagUseHint = "Click an item in the bag — or press 1 / 2 / 3 — to use it";
+        public const string BagUseHint = "Click an item in the bag — or press 1 / 2 / 3 / 4 — to use it";
+
+        // Tampilan tas (backpack) di kanan layar
+        public const string BagTabKey = "TAB";
+        public const string BagTitle = "BACKPACK";
 
         public const string UseFlintstone = "You strike the Runic Flintstone. Fire crawls along the blade (+25% attack speed).";
         public const string UseCharm = "You invoke the Ancestral Blood Charm. The curse loosens its grip on you.";

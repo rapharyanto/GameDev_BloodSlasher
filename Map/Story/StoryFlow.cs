@@ -235,7 +235,11 @@ namespace BloodSlasher.Story
             if (skipped)
             {
                 StopCoroutine(typing);
-                if (view != null) view.ShowImmediate(body);
+                if (view != null)
+                {
+                    view.StopTypingSfx();      // klik yang masih berbunyi ikut dimatikan
+                    view.ShowImmediate(body);
+                }
                 _typingDone = true;
                 // Klik yang dipakai mempercepat ketikan bukan klik "lanjut".
                 ClearAdvance();
@@ -289,6 +293,18 @@ namespace BloodSlasher.Story
             // Layar hitam lagi sebagai transisi
             if (view.fadeImage != null)
                 yield return view.FadeTo(1f, fadeOutDuration);
+
+            // Layar sudah hitam total lewat fade narasi. Sekarang turunkan tabir hitam
+            // milik gameplay (MissionFadeCanvas) yang sempat dinaikkan ke urutan 5000
+            // saat blackout ending. Kalau dibiarkan di urutan 5000, canvas narasi
+            // (StoryCanvas, urutan 200) tertutup total: pemain hanya melihat LAYAR
+            // HITAM KOSONG padahal teks ending sedang diketik di bawahnya.
+            if (missionDirector != null) missionDirector.LowerEndingFade();
+
+            // Kursor dimunculkan supaya pemain bisa klik untuk lanjut membaca ending
+            // (selama gameplay kursor dikunci & disembunyikan oleh MissionDirector).
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
 
             // Suasana badai tetap hidup sepanjang ending (hujan + guntur).
             if (view != null)

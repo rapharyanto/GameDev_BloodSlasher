@@ -36,6 +36,23 @@ namespace BloodSlasher.Mission
         private MissionCameraRig _rig;
         private CanvasGroup _fade;
 
+        // panel buff kiri-tengah, bar nyawa bos, dan popup tutorial
+        private MissionBuffHud _buffHud;
+        private MissionBossBar _bossBar;
+        private MissionTutorialPopup _tutorial;
+        private bool _tutorialOpen;
+
+        /// <summary>
+        /// Urutan render normal tabir hitam misi. SENGAJA di bawah StoryCanvas (200)
+        /// milik narasi, supaya teks ending tetap terbaca di atasnya.
+        /// </summary>
+        private const int MissionFadeSortingOrder = 140;
+
+        /// <summary>
+        /// Urutan render tabir hitam saat blackout ending: paling atas, supaya
+        /// tidak ada crosshair/HUD gameplay yang tembus di atas layar hitam.
+        /// </summary>
+        private const int EndingBlackoutSortingOrder = 5000;
         // ------------------------------------------------------------------
         // Referensi dunia
         // ------------------------------------------------------------------
@@ -71,9 +88,10 @@ namespace BloodSlasher.Mission
         private bool _endingPhase;
         private bool _lastAllowPause;
 
-        [Tooltip("Kalau true, kursor dikunci saat bermain (mouse look klasik). " +
-                 "Kalau false (default), kursor tetap bebas supaya tombol pause bisa diklik.")]
-        public bool lockCursorDuringPlay = false;
+        [Tooltip("Kalau true (default), kursor DISEMBUNYIKAN & dikunci selama bermain " +
+                 "(mouse look klasik). Kursor baru muncul saat pause (ESC). " +
+                 "Kalau false, kursor selalu terlihat seperti sebelumnya.")]
+        public bool lockCursorDuringPlay = true;
 
         private int _aliveEnemies;
         private bool _playerDead;
@@ -171,6 +189,18 @@ namespace BloodSlasher.Mission
             _dialogue = uiRoot.AddComponent<MissionDialogueUI>();
             _dialogue.Build();
 
+            // panel status buff di kiri-tengah (isi item yang dipakai)
+            _buffHud = uiRoot.AddComponent<MissionBuffHud>();
+            _buffHud.Build();
+
+            // bar nyawa bos: satu bar memanjang di tengah atas
+            _bossBar = uiRoot.AddComponent<MissionBossBar>();
+            _bossBar.Build();
+
+            // popup tutorial yang muncul sekali di awal gameplay
+            _tutorial = uiRoot.AddComponent<MissionTutorialPopup>();
+            _tutorial.Build();
+
             _pause = uiRoot.AddComponent<MissionPauseMenu>();
             _pause.Build();
             _pause.onBackToMainMenu = BackToMainMenu;
@@ -256,7 +286,7 @@ namespace BloodSlasher.Mission
                 if (canvases[i].name == "MissionFadeCanvas") old = canvases[i];
             if (old != null) Destroy(old.gameObject);
 
-            Canvas canvas = StoryUiStyle.CreateCanvas("MissionFadeCanvas", transform, 140);
+            Canvas canvas = StoryUiStyle.CreateCanvas("MissionFadeCanvas", transform, MissionFadeSortingOrder);
             GameObject img = new GameObject("Fade", typeof(RectTransform));
             img.transform.SetParent(canvas.transform, false);
             StoryUiStyle.Stretch(img.GetComponent<RectTransform>());
@@ -319,6 +349,16 @@ namespace BloodSlasher.Mission
             }
             if (_updaterPrefab == null) _updaterPrefab = FindSceneObject("MissionUpdater");
             if (_hudCanvas == null) _hudCanvas = FindSceneObject("MissionHudCanvas");
+
+            // DrakkarUpdater HARUS hidup sebelum trail pedang dipakai: DrakkarTrail
+            // menumpang di LateUpdate-nya untuk menggambar. Dulu objek ini sengaja
+            // dimatikan karena trail pemain dibuang (StripDemoTrail); sekarang
+            // trail pedang memang dipakai, jadi updater-nya dinyalakan.
+            if (_updaterPrefab != null && !_updaterPrefab.activeSelf)
+            {
+                _updaterPrefab.SetActive(true);
+                Debug.Log("[Mission] DrakkarUpdater (MissionUpdater) dinyalakan untuk trail pedang.");
+            }
 
             _midPlayer = _player.GetComponent<MID_Player>();
             _playerInput = _player.GetComponent<PlayerInput>();
@@ -449,7 +489,9 @@ namespace BloodSlasher.Mission
 
             // buang sisa trail demo Drakkar (penyebab NullReferenceException
             // setiap kali pemain menyerang -> game seperti ter-pause)
-            MissionTrailCleanup.StripDemoTrail(_player);
+            // Catatan: sekarang trail pedang pemain DIPAKAI (DrakkarTrail asli),
+            // jadi jangan dibuang — cukup dirapikan & disambungkan.
+            MissionTrailCleanup.EnablePlayerTrail(_player);
 
             _player.transform.position = Grounded(position) + Vector3.up * 0.05f;
             _player.transform.rotation = Quaternion.Euler(0f, yaw, 0f);
@@ -500,6 +542,7 @@ namespace BloodSlasher.Mission
             _hud.ClearObjective();               // belum ada kata "misi" sebelum lewat gerbang
             _inventory.SetVisible(true);
             _inventory.onUseItem = UseItem;      // klik slot = pakai item
+            if (_buffHud != null) _buffHud.SetVisible(true);
 
             _pause.SetVisible(true);             // ikon pause hanya di dalam gameplay
             _pause.allowToggle = true;
@@ -515,7 +558,45 @@ namespace BloodSlasher.Mission
 
             yield return FadeScreen(1f, 0f, 1.2f);
             yield return new WaitForSecondsRealtime(0.4f);
+
+            // ---- TUTORIAL ----
+            // Muncul SEKALI di sini: pemain sudah spawn di peta, tapi misi 1
+            // belum berjalan (gerbang belum dilewati). Setelah CONTINUE ditekan,
+            // gameplay langsung jalan: silakan ke blacksmith & bunuh 4 monster.
+            yield return ShowTutorial();
+
             debugStage = "gameplay-begun";
+        }
+
+        /// <summary>
+        /// Menampilkan popup tutorial kontrol, lalu menunggu tombol CONTINUE.
+        /// Selama popup terbuka: pemain dibekukan (tidak bisa jalan/nyerang),
+        /// kursor ditampilkan supaya tombolnya bisa diklik, dan ESC-pause
+        /// dimatikan. Setelah ditutup semuanya dikembalikan seperti semula.
+        /// </summary>
+        private IEnumerator ShowTutorial()
+        {
+            if (_tutorial == null) yield break;
+
+            _tutorialOpen = true;
+            FreezePlayer(true);
+            if (_pause != null) _pause.allowToggle = false;
+
+            // kursor harus kelihatan: tombol CONTINUE butuh klik mouse
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            if (_tutorial.Sounds == null) _tutorial.Sounds = new MissionTutorialPopup.SoundRefs();
+            _tutorial.Sounds.Source = _uiSfx;
+            _tutorial.Sounds.Click = _tick;
+
+            yield return _tutorial.ShowAndWait();
+
+            _tutorialOpen = false;
+            FreezePlayer(false);
+            if (_pause != null) _pause.allowToggle = true;
+            ApplyGameplayCursor(false);
+            debugStage = "tutorial-done";
         }
 
         /// <summary>Menjalankan misi 1..3 lalu menyimpan hasilnya di Ending.</summary>
@@ -539,13 +620,49 @@ namespace BloodSlasher.Mission
 
             yield return WaitUntil(() => playerPos.z > GateInnerZ, 240f);
 
+            // --- titik dunia diambil dari EMPTY OBJECT milik desainer ---
+            //   "BSmith"     -> tempat blacksmith (hijau)
+            //   "Mission1".. -> 4 titik monster (merah)
+            // Kalau empty-nya tidak ada, dipakai posisi lama di kode.
+            Vector3 smithSpot = AnchorPos("BSmith", BlacksmithFront);
+            Vector3[] monsterSpots = MissionMarkers(BlacksmithFront, Mission1Enemies);
+
             // begitu melewati gerbang: teks misi muncul BERSAMAAN dengan gedoran pintu
             _hud.SetObjective(MissionText.M1Chapter, MissionText.M1Title, MissionText.M1ObjectiveGo);
             _hud.PulseObjective();
             _hud.SetHint(MissionText.M1Hint);
             _showDistance = true;
-            SetMarker(BlacksmithFront);
+            SetMarker(smithSpot);
+            // panah penunjuk arah: selalu mengarah ke blacksmith selama misi 1
+            _hud.SetObjectiveArrow(smithSpot, _player != null ? _player.transform : null,
+                                   _rig != null ? _rig.Cam : null);
             debugStage = "m1-objective";
+
+            // --- blacksmith SUDAH ADA di titik BSmith, menunduk ketakutan ---
+            GameObject smith = MissionActorFactory.BuildNpcFromPrefab(
+                _blacksmithTemplate, MissionActorFactory.NpcLook.Blacksmith, null,
+                smithSpot + Vector3.up * 0.1f);
+
+            if (smith == null)
+            {
+                smith = MissionActorFactory.BuildNpc(NpcKind.Blacksmith, 0);
+                smith.transform.position = smithSpot;
+            }
+
+            Vector3 toGate = (SpawnPoint - smith.transform.position);
+            toGate.y = 0f;
+            if (toGate.sqrMagnitude > 0.01f)
+                smith.transform.rotation = Quaternion.LookRotation(toGate.normalized, Vector3.up);
+
+            // tubuh fisik (Rigidbody + CapsuleCollider) + pose nunduk ketakutan
+            SetupCoweringBlacksmith(smith);
+            _spawned.Add(smith);
+
+            // --- 4 monster berdiri TEPAT di marker "Mission1..." ---
+            // AI-nya belum dinyalakan: mereka mengurung blacksmith dulu, baru
+            // menyerang setelah pemain sampai di dekat rumah.
+            SpawnWaveAt(monsterSpots, 1f, 12f, 1f, false);
+            _hud.SetCounter(0, monsterSpots.Length);
 
             // --- gedoran pintu 2x + teriakan blacksmith menyusul ---
             // alur suara: GEDOR-GEDOR -> JERITAN (bukan 3x seperti sebelumnya)
@@ -561,27 +678,8 @@ namespace BloodSlasher.Mission
             yield return new WaitForSecondsRealtime(1.2f);
             debugStage = "m1-knock-done";
 
-            // --- pemain berjalan ke rumah; blacksmith SUDAH ADA, menunduk ketakutan ---
-            GameObject smith = MissionActorFactory.BuildNpcFromPrefab(
-                _blacksmithTemplate, MissionActorFactory.NpcLook.Blacksmith, null,
-                Grounded(BlacksmithFront) + Vector3.up * 0.1f);
-
-            if (smith == null)
-            {
-                smith = MissionActorFactory.BuildNpc(NpcKind.Blacksmith, 0);
-                smith.transform.position = Grounded(BlacksmithFront);
-            }
-
-            Vector3 toGate = (SpawnPoint - smith.transform.position);
-            toGate.y = 0f;
-            if (toGate.sqrMagnitude > 0.01f)
-                smith.transform.rotation = Quaternion.LookRotation(toGate.normalized, Vector3.up);
-
-            FearPose fear = smith.AddComponent<FearPose>();
-            fear.crouching = true;          // menunduk, tangan menutup kepala
-            _spawned.Add(smith);
-
-            yield return WaitUntil(() => Horiz(playerPos, BlacksmithFront) < 13f, 180f);
+            // --- pemain berjalan ke rumah; monster mulai menyerang ---
+            yield return WaitUntil(() => Horiz(playerPos, smithSpot) < 13f, 180f);
 
             debugStage = "m1-arrived";
 
@@ -592,10 +690,9 @@ namespace BloodSlasher.Mission
             _hud.PulseObjective();
             _hud.SetHint(string.Empty);
 
-            SpawnWave(Mission1Enemies, BlacksmithFront, 4f, 9f, 1f, 12f, 1f);
-            _hud.SetCounter(0, Mission1Enemies);
+            WakeWave();
             // ramuan healing berserakan di sekitar rumah blacksmith
-            SpawnPotions(4, BlacksmithFront, 6f, 20f);
+            SpawnPotions(4, smithSpot, 6f, 20f);
             debugStage = "m1-fight";
 
             // blacksmith menjerit ketakutan selama monster masih hidup
@@ -605,7 +702,11 @@ namespace BloodSlasher.Mission
 
             debugStage = "m1-cleared";
 
+            // blacksmith sudah aman: panah penunjuk arah ke dia tidak diperlukan lagi
+            _hud.ClearObjectiveArrow();
+
             // --- blacksmith BERDIRI TEGAK, lalu kamera ke arahnya ---
+            FearPose fear = smith != null ? smith.GetComponent<FearPose>() : null;
             if (fear != null) fear.crouching = false;
             yield return new WaitForSecondsRealtime(1.4f);
 
@@ -623,6 +724,13 @@ namespace BloodSlasher.Mission
 
             // --- dialog + popup "You receive Runic Flintstone" (tetap first person) ---
             NpcActor smithActor = BeginFirstPerson(smith);
+
+            // BeginFirstPerson sudah memutar badan NPC menghadap pemain, tapi
+            // FearPose menulis transform.localRotation tiap frame -> tanpa
+            // sinkronisasi ini blacksmith balik menghadap gerbang saat bicara.
+            FearPose smithFear = smith != null ? smith.GetComponent<FearPose>() : null;
+            if (smithFear != null) smithFear.SyncBaseRotation();
+
             yield return new WaitForSecondsRealtime(0.7f);
             yield return _dialogue.Play(MissionText.BlacksmithSpeaker, MissionText.BlacksmithLines, _smithVoice);
             yield return GiveItem(MissionItem.Flintstone, stone);
@@ -664,6 +772,8 @@ namespace BloodSlasher.Mission
 
             _showDistance = true;
             SetMarker(DocksCenter);
+            _hud.SetObjectiveArrow(DocksCenter, _player != null ? _player.transform : null,
+                                   _rig != null ? _rig.Cam : null);
 
             // teriakan warga yang berlarian ketakutan (loop, makin keras saat mendekat)
             AudioClip panicClip = _villagerPanic != null ? _villagerPanic : _crowd;
@@ -685,6 +795,12 @@ namespace BloodSlasher.Mission
 
             SpawnWave(Mission2Enemies, DocksCenter, 6f, 15f, 1f, 12f, 1.05f);
             _hud.SetCounter(0, Mission2Enemies);
+
+            // PENUNJUK ARAH: satu panah untuk SETIAP monster yang masih hidup.
+            // Panah dibaca ulang tiap frame dari MissionDirector.EnemyTransforms,
+            // jadi monster yang mati otomatis hilang panahnya.
+            _hud.SetObjectiveArrowEnemies(_player != null ? _player.transform : null,
+                                         _rig != null ? _rig.Cam : null);
             debugStage = "m2-fight";
 
             // ramuan healing berserakan di area dermaga
@@ -702,6 +818,17 @@ namespace BloodSlasher.Mission
 
             _hud.SetObjective(MissionText.M3Chapter, MissionText.M3Title, MissionText.M3ObjectiveGo);
             _hud.ShowSubtitle(StoryText.Mission3Intro, 7f);
+
+            // ---- PENUNJUK ARAH KE MISI 3 ----
+            // Misi 2 selesai -> langsung ada panah + tiang cahaya ke batu altar
+            // di barat. Sebelumnya setelah misi 2 tidak ada petunjuk arah sama
+            // sekali, jadi pemain harus menebak ke mana harus pergi.
+            _showDistance = true;
+            SetMarker(AltarCenter);
+            _hud.SetObjectiveArrow(AltarCenter, _player != null ? _player.transform : null,
+                                   _rig != null ? _rig.Cam : null);
+            _hud.PulseObjective();
+
             yield return new WaitForSecondsRealtime(2f);
         }
 
@@ -722,13 +849,27 @@ namespace BloodSlasher.Mission
             _showDistance = true;
             SetMarker(AltarCenter);
 
+            // panah ke altar juga dipasang di sini, supaya misi 3 tetap punya
+            // penunjuk arah walau dimasuki langsung (skipToMission)
+            _hud.SetObjectiveArrow(AltarCenter, _player != null ? _player.transform : null,
+                                   _rig != null ? _rig.Cam : null);
+
             yield return WaitUntil(() => Horiz(playerPos, AltarCenter) < 18f, 300f);
 
             ClearMarker();
             _showDistance = false;
+            _hud.ClearObjectiveArrow();
 
             // --- final boss muncul ---
             GameObject boss = SpawnBoss(AltarCenter + (playerPos - AltarCenter).normalized * 5f);
+
+            // Bar nyawa bos: SATU bar memanjang di tengah atas layar (bukan bar
+            // kecil di atas kepala). Langsung muncul saat bos hadir.
+            if (_bossBar != null)
+            {
+                Health bossBarHealth = boss != null ? boss.GetComponent<Health>() : null;
+                _bossBar.Show(bossBarHealth, MissionText.BossSpeaker);
+            }
 
             // Hitungan misi 3 HANYA bos: 0/1 (bukan 0/2). Tidak ada monster
             // kecil lagi di arena, jadi totalnya 1.
@@ -793,16 +934,12 @@ namespace BloodSlasher.Mission
             if (_playerDead)
             {
                 Ending = StoryEnding.Bad;
-                yield return new WaitForSecondsRealtime(1.4f);
-                yield return FadeScreen(0f, 1f, 1.2f);
-                EnterEndingBlackout();
+                yield return BridgeToEnding(0.8f);
             }
             else
             {
                 Ending = StoryEnding.Happy;
-                yield return new WaitForSecondsRealtime(1.6f);
-                yield return FadeScreen(0f, 1f, 1.4f);
-                EnterEndingBlackout();
+                yield return BridgeToEnding(1.0f);
             }
         }
 
@@ -811,6 +948,90 @@ namespace BloodSlasher.Mission
         // ==================================================================
 
         private readonly List<GameObject> _endingHiddenHud = new List<GameObject>();
+
+        /// <summary>Lama transisi layar gameplay -> layar ending (detik).</summary>
+        private const float EndingBridgeDuration = 2.0f;
+
+        /// <summary>
+        /// JEMBATAN ke layar ending (happy / bad).
+        ///
+        /// Urutannya SENGAJA seperti ini:
+        ///   1. jeda singkat supaya pemain sempat melihat bos/monster tumbang,
+        ///   2. aksi pemain dimatikan & tabir hitam dinaikkan ke urutan PALING
+        ///      ATAS *sebelum* memudar,
+        ///   3. SELURUH UI gameplay (panel misi, bar nyawa, tas, bar bos, panel
+        ///      buff) ikut memudar bersamaan dengan layar menghitam, 2 detik,
+        ///      dengan ease-in-out,
+        ///   4. baru layar ending disiapkan (EnterEndingBlackout).
+        ///
+        /// Sebelumnya urutannya terbalik: layar sudah hitam dulu, HUD baru
+        /// dimatikan setelahnya — dan karena tabir hitam ada di urutan 140
+        /// (di bawah HUD), panel misi/bar nyawa masih tergambar di atas layar
+        /// hitam selama transisi. Itu yang terlihat "nyangkut" di screenshot.
+        /// </summary>
+        private IEnumerator BridgeToEnding(float holdBeforeFade)
+        {
+            // 1) jeda: pemain melihat hasil pertarungannya
+            if (holdBeforeFade > 0f) yield return new WaitForSecondsRealtime(holdBeforeFade);
+
+            // 2) hentikan seluruh aksi pemain
+            _gameplayActive = false;
+            _endingPhase = true;
+
+            // tabir hitam dinaikkan paling atas SEBELUM fade dimulai
+            if (_fade != null)
+            {
+                Canvas fadeCanvas = _fade.GetComponentInParent<Canvas>();
+                if (fadeCanvas != null) fadeCanvas.sortingOrder = EndingBlackoutSortingOrder;
+            }
+
+            // 3) UI memudar + layar menghitam bersamaan (ease-in-out, 2 detik)
+            StartCoroutine(FadeOutGameplayHud(EndingBridgeDuration));
+            yield return FadeScreen(0f, 1f, EndingBridgeDuration, true);
+
+            // 4) pastikan benar-benar bersih
+            EnterEndingBlackout();
+        }
+
+        /// <summary>
+        /// Memudarkan SEMUA canvas UI misi (HUD, tas, dialog, panel buff, bar
+        /// bos, tombol pause) dengan ease-in-out. Dipakai saat pindah ke ending
+        /// supaya tidak ada elemen UI yang "tersisa" di atas layar hitam.
+        /// Tabir hitamnya sendiri TIDAK ikut, karena canvas itu milik director,
+        /// bukan child MissionUI.
+        /// </summary>
+        private IEnumerator FadeOutGameplayHud(float duration)
+        {
+            if (_uiRoot == null) yield break;
+
+            Canvas[] canvases = _uiRoot.GetComponentsInChildren<Canvas>(true);
+            List<CanvasGroup> groups = new List<CanvasGroup>();
+            List<float> from = new List<float>();
+
+            for (int i = 0; i < canvases.Length; i++)
+            {
+                if (canvases[i] == null) continue;
+                CanvasGroup g = canvases[i].GetComponent<CanvasGroup>();
+                if (g == null) continue;
+                groups.Add(g);
+                from.Add(g.alpha);
+            }
+
+            if (groups.Count == 0) yield break;
+
+            float t = 0f;
+            while (t < duration)
+            {
+                t += Time.unscaledDeltaTime;
+                float k = Mathf.SmoothStep(0f, 1f, Mathf.Clamp01(t / duration));
+                for (int i = 0; i < groups.Count; i++)
+                    if (groups[i] != null) groups[i].alpha = Mathf.Lerp(from[i], 0f, k);
+                yield return null;
+            }
+
+            for (int i = 0; i < groups.Count; i++)
+                if (groups[i] != null) groups[i].alpha = 0f;
+        }
 
         /// <summary>
         /// Menyiapkan layar ending: hitam penuh, SEMUA HUD disembunyikan (panel
@@ -825,6 +1046,10 @@ namespace BloodSlasher.Mission
             if (_hudCanvas != null) _hudCanvas.SetActive(false);
             if (_inventory != null) { _inventory.HidePopup(); _inventory.SetVisible(false); }
             if (_pause != null) { _pause.allowToggle = false; _pause.SetVisible(false); }
+            if (_bossBar != null) _bossBar.Hide();
+            if (_buffHud != null) { _buffHud.ClearAll(); _buffHud.SetVisible(false); }
+            if (_dialogue != null) _dialogue.SetVisible(false);
+            if (_tutorial != null) _tutorial.SetVisible(false);
 
             // --- sembunyikan bar/potret hero ---
             _endingHiddenHud.Clear();
@@ -874,8 +1099,23 @@ namespace BloodSlasher.Mission
             {
                 _fade.alpha = 1f;
                 Canvas fadeCanvas = _fade.GetComponentInParent<Canvas>();
-                if (fadeCanvas != null) fadeCanvas.sortingOrder = 5000;
+                if (fadeCanvas != null) fadeCanvas.sortingOrder = EndingBlackoutSortingOrder;
             }
+        }
+
+        /// <summary>
+        /// Menurunkan tabir hitam misi kembali ke urutan render normal, dipanggil
+        /// StoryFlow setelah layar benar-benar hitam dan SEBELUM teks ending ditulis.
+        ///
+        /// Tanpa ini tabir tetap di urutan 5000 (paling atas) sehingga StoryCanvas
+        /// milik narasi (urutan 200) tertutup total: pemain hanya melihat layar
+        /// hitam kosong tanpa tulisan ending, lalu scene dimuat ulang ke main menu.
+        /// </summary>
+        public void LowerEndingFade()
+        {
+            if (_fade == null) return;
+            Canvas c = _fade.GetComponentInParent<Canvas>();
+            if (c != null) c.sortingOrder = MissionFadeSortingOrder;
         }
 
         private void HideEndingHudObject(GameObject go)
@@ -1091,6 +1331,131 @@ namespace BloodSlasher.Mission
             }
         }
 
+        // monster yang menunggu di marker (AI dimatikan sampai pemain datang)
+        private readonly List<GameObject> _waveEnemies = new List<GameObject>();
+
+        /// <summary>
+        /// Menaruh satu monster di SETIAP titik marker (mis. empty "Mission1...").
+        /// aiActive=false -> monster hanya berdiri mengurung objective; WakeWave()
+        /// yang menyalakan AI-nya saat pemain sudah dekat.
+        /// </summary>
+        private void SpawnWaveAt(Vector3[] spots, float healthMul, float damage, float scale, bool aiActive)
+        {
+            _currentWaveTotal = spots != null ? spots.Length : 0;
+            _aliveEnemies = 0;
+            _waveEnemies.Clear();
+
+            if (spots == null) return;
+
+            for (int i = 0; i < spots.Length; i++)
+            {
+                GameObject e = SpawnEnemy(spots[i], healthMul, damage, scale);
+                if (e == null) continue;
+                _waveEnemies.Add(e);
+
+                EnemyAI ai = e.GetComponent<EnemyAI>();
+                if (ai != null) ai.enabled = aiActive;
+            }
+        }
+
+        /// <summary>Nyalakan AI semua monster gelombang terakhir (mereka menyerang).</summary>
+        private void WakeWave()
+        {
+            for (int i = 0; i < _waveEnemies.Count; i++)
+            {
+                if (_waveEnemies[i] == null) continue;
+                EnemyAI ai = _waveEnemies[i].GetComponent<EnemyAI>();
+                if (ai != null) ai.enabled = true;
+            }
+        }
+
+        /// <summary>
+        /// Posisi sebuah empty object di scene (termasuk yang non-aktif), sudah
+        /// ditempelkan ke tanah. Kalau objeknya tidak ada, dipakai fallback.
+        /// </summary>
+        private static Vector3 AnchorPos(string objectName, Vector3 fallback)
+        {
+            GameObject go = FindSceneObject(objectName);
+            if (go == null)
+            {
+                Debug.LogWarning("[Mission] empty '" + objectName + "' tidak ada di scene; " +
+                                 "dipakai posisi cadangan " + fallback.ToString("F1"));
+                return Grounded(fallback);
+            }
+            return Grounded(go.transform.position);
+        }
+
+        /// <summary>
+        /// Mengumpulkan semua empty object marker misi 1 ("Mission1", "Mission1 (1)", ...)
+        /// sebagai titik spawn monster. Urutannya tidak penting.
+        /// </summary>
+        private static Vector3[] MissionMarkers(Vector3 fallbackCenter, int fallbackCount)
+        {
+            List<Vector3> pts = new List<Vector3>();
+            GameObject[] roots = SceneManager.GetActiveScene().GetRootGameObjects();
+
+            for (int i = 0; i < roots.Length; i++)
+            {
+                GameObject go = roots[i];
+                if (go == null) continue;
+
+                string n = go.name;
+                if (n != "Mission1" && !n.StartsWith("Mission1 (")) continue;
+                if (go.transform.childCount > 0) continue;      // marker = empty object
+
+                pts.Add(Grounded(go.transform.position));
+            }
+
+            if (pts.Count > 0) return pts.ToArray();
+
+            Debug.LogWarning("[Mission] marker 'Mission1...' tidak ditemukan; " +
+                             "monster disebar di sekitar rumah blacksmith.");
+            Vector3[] fb = new Vector3[fallbackCount];
+            for (int i = 0; i < fallbackCount; i++) fb[i] = FindFreeSpot(fallbackCenter, 3f, 8f);
+            return fb;
+        }
+
+        /// <summary>
+        /// Memberi blacksmith tubuh fisik (Rigidbody + CapsuleCollider) dan pose
+        /// "menunduk ketakutan" (FearPose: badan membungkuk, tangan menutup kepala,
+        /// lutut tertekuk, badan gemetar).
+        ///
+        /// CATATAN: project ini tidak punya klip animasi cower/takut (semua klip
+        /// yang ada hanya attack/idle/run monster, slash hero, idle peasant, dan
+        /// animasi busur), jadi pose takutnya dirakit prosedural di FearPose.
+        /// </summary>
+        private FearPose SetupCoweringBlacksmith(GameObject smith)
+        {
+            if (smith == null) return null;
+
+            // tinggi asli model dipakai supaya collider-nya pas (model di-scale
+            // oleh MissionActorFactory agar tingginya ~1.95 m)
+            float height = MissionActorFactory.MeasureHeight(smith);
+            if (height < 0.8f || height > 4f) height = 1.95f;
+
+            CapsuleCollider cap = smith.GetComponent<CapsuleCollider>();
+            if (cap == null) cap = smith.AddComponent<CapsuleCollider>();
+            cap.direction = 1;                                   // sumbu Y
+            cap.height = height * 0.92f;
+            cap.radius = Mathf.Max(0.18f, height * 0.15f);
+            cap.center = new Vector3(0f, cap.height * 0.5f, 0f);
+
+            Rigidbody rb = smith.GetComponent<Rigidbody>();
+            if (rb == null) rb = smith.AddComponent<Rigidbody>();
+            rb.mass = 75f;
+            rb.useGravity = false;
+            rb.isKinematic = false;
+            // Pemain/monster tidak bisa mendorongnya dan tubuhnya tidak terguling.
+            // Kalau ingin blacksmith bisa didorong, ubah ke FreezeRotation.
+            rb.constraints = RigidbodyConstraints.FreezeAll;
+
+            FearPose fear = smith.GetComponent<FearPose>();
+            if (fear == null) fear = smith.AddComponent<FearPose>();
+            fear.crouching = true;
+
+            return fear;
+        }
+
         private GameObject SpawnEnemy(Vector3 pos, float healthMul, float damage, float scale)
         {
             if (_enemyTemplate == null) return null;
@@ -1148,6 +1513,24 @@ namespace BloodSlasher.Mission
             if (boss == null) return null;
 
             boss.name = "CursedKing";
+
+            // BAR NYAWA MELAYANG DI ATAS KEPALA BOS DIHAPUS.
+            // Misi 3 sudah punya SATU bar besar di tengah atas layar
+            // (MissionBossBar), jadi kalau bar melayang ini dibiarkan HP bos
+            // tampil dua kali. Monster kecil di misi 1 & 2 tetap memakai bar
+            // melayang seperti biasa — yang dihapus HANYA punya bos.
+            EPCombat.EnemyHealthBar[] floatingBars =
+                boss.GetComponentsInChildren<EPCombat.EnemyHealthBar>(true);
+            for (int i = 0; i < floatingBars.Length; i++)
+            {
+                if (floatingBars[i] == null) continue;
+                // objeknya yang dimatikan (bukan cuma komponennya), karena
+                // bar itu berupa Canvas world-space yang menempel di kepala
+                floatingBars[i].gameObject.SetActive(false);
+            }
+            if (floatingBars.Length > 0)
+                Debug.Log("[Mission] bar nyawa di atas kepala bos dihapus (" +
+                          floatingBars.Length + " canvas) — pakai bar HUD saja.");
 
             // urutan penting: set maxHealth DULU, baru isi ulang HP-nya
             Health hp = boss.GetComponent<Health>();
@@ -1225,7 +1608,11 @@ namespace BloodSlasher.Mission
         private void OnPlayerDied()
         {
             _playerDead = true;
-            if (_hud != null) _hud.FlashDamage();
+            if (_hud != null)
+            {
+                _hud.FlashDamage();
+                _hud.ShowYouDied();          // tulisan besar "YOU DIED" di tengah atas
+            }
 
             if (!_bossFight)
             {
@@ -1246,6 +1633,12 @@ namespace BloodSlasher.Mission
             if (_heroDeath != null) _heroDeath.Revive();
             if (_playerHealth != null) _playerHealth.ResetHealth();
             _playerDead = false;
+
+            if (_hud != null)
+            {
+                _hud.HideYouDied();          // bangkit lagi -> tulisan hilang
+                _hud.ShowSubtitle("You rise again. The curse is not done with you yet.", 2.4f);
+            }
 
             ActivatePlayer(_lastCheckpoint, _player.transform.eulerAngles.y);
             if (_hud != null) _hud.SetHealth(_playerHealth != null ? _playerHealth.CurrentHealth : 100f,
@@ -1465,14 +1858,25 @@ namespace BloodSlasher.Mission
             _hud.SetHint("Meet the village chief between the docks");
             _showDistance = true;
             SetMarker(center);
+            // setelah 9 monster mati, panah pindah ke KEPALA DESA
+            _hud.SetObjectiveArrow(chief.transform.position, _player != null ? _player.transform : null,
+                                   _rig != null ? _rig.Cam : null);
 
             yield return WaitUntil(() => Horiz(playerPos, center) < 9f, 300f);
 
             ClearMarker();
+            _hud.ClearObjectiveArrow();
             _showDistance = false;
             _hud.SetHint(string.Empty);
 
             yield return new WaitForSecondsRealtime(0.6f);
+
+            // ---- SEMUA WARGA BERBALIK MENGHADAP PEMAIN ----
+            // Dulu hanya kepala desa yang menghadap (lewat BeginFirstPerson),
+            // warga lain tetap menghadap arah jalan terakhirnya sehingga
+            // adegan hadiah terlihat acak. Sekarang semuanya menatap pemain.
+            FaceVillagersAtPlayer(villagers, chief);
+            yield return new WaitForSecondsRealtime(0.5f);
 
             // chief menghadap pemain DULU, baru jimat muncul — supaya jimatnya
             // benar-benar ada di depan tubuh chief, bukan melayang di samping batu.
@@ -1494,6 +1898,67 @@ namespace BloodSlasher.Mission
             if (chiefActor != null) { chiefActor.speaking = false; chiefActor.lookTarget = null; }
             EndFirstPerson();
             yield return new WaitForSecondsRealtime(0.4f);
+        }
+
+        /// <summary>
+        /// Membuat SEMUA warga (dan kepala desa) berbalik menghadap pemain.
+        /// Dipakai tepat sebelum hadiah misi 2 diberikan, jadi adegan hadiahnya
+        /// terasa seperti seluruh desa menatap pemain.
+        ///
+        /// NpcActor hanya memutar badan kalau lookTarget diisi; VillagerRunner
+        /// (panic = false) tidak menyentuh rotasi sama sekali. Warga yang
+        /// NpcActor-nya dimatikan (hasil BuildNpc) diberi MissionNpcFacing
+        /// supaya tetap menghadap pemain tiap frame.
+        /// </summary>
+        private void FaceVillagersAtPlayer(List<GameObject> villagers, GameObject chief)
+        {
+            if (_player == null) return;
+
+            int turned = 0;
+
+            if (villagers != null)
+            {
+                for (int i = 0; i < villagers.Count; i++)
+                {
+                    GameObject v = villagers[i];
+                    if (v == null) continue;
+
+                    NpcActor actor = v.GetComponent<NpcActor>();
+                    if (actor != null)
+                    {
+                        actor.speaking = false;
+                        actor.lookTarget = _player.transform;   // kepala/anggukan ikut menatap
+                    }
+
+                    // MissionNpcFacing SELALU dipasang: dia menulis rotasi di
+                    // LateUpdate, jadi tidak bisa dikalahkan VillagerRunner /
+                    // NpcActor yang menulis rotasi di Update.
+                    MissionNpcFacing facing = v.GetComponent<MissionNpcFacing>();
+                    if (facing == null) facing = v.AddComponent<MissionNpcFacing>();
+                    facing.target = _player.transform;
+                    facing.FaceNow();
+                    turned++;
+                }
+            }
+
+            if (chief != null)
+            {
+                NpcActor chiefActor = chief.GetComponent<NpcActor>();
+                if (chiefActor != null && chiefActor.enabled)
+                {
+                    chiefActor.speaking = false;
+                    chiefActor.lookTarget = _player.transform;
+                }
+
+                MissionNpcFacing chiefFacing = chief.GetComponent<MissionNpcFacing>();
+                if (chiefFacing == null) chiefFacing = chief.AddComponent<MissionNpcFacing>();
+                chiefFacing.target = _player.transform;
+                chiefFacing.FaceNow();
+
+                turned++;
+            }
+
+            Debug.Log("[Mission] hadiah misi 2: " + turned + " warga menghadap pemain.");
         }
 
         private IEnumerator WalkTo(GameObject npc, Vector3 target, float speed)
@@ -1659,7 +2124,7 @@ namespace BloodSlasher.Mission
             // atau adegan ending), jadi statusnya dipaksa tiap frame.
             if (_pause != null)
             {
-                bool allow = _gameplayActive && !_endingPhase && (_dialogue == null || !_dialogue.IsOpen);
+                bool allow = _gameplayActive && !_endingPhase && !_tutorialOpen && (_dialogue == null || !_dialogue.IsOpen);
                 if (allow != _lastAllowPause)
                 {
                     _lastAllowPause = allow;
@@ -1710,7 +2175,7 @@ namespace BloodSlasher.Mission
             }
 
             // ---- pakai item: B buka tas, klik slot / angka 1-3, Q untuk ramuan ----
-            if (_inventory != null && Keyboard.current != null)
+            if (_inventory != null && Keyboard.current != null && !_tutorialOpen)
             {
                 if (Keyboard.current.bKey.wasPressedThisFrame || Keyboard.current.tabKey.wasPressedThisFrame)
                 {
@@ -1722,18 +2187,19 @@ namespace BloodSlasher.Mission
                 if (Keyboard.current.digit1Key.wasPressedThisFrame) UseSlot(0);
                 if (Keyboard.current.digit2Key.wasPressedThisFrame) UseSlot(1);
                 if (Keyboard.current.digit3Key.wasPressedThisFrame) UseSlot(2);
+                if (Keyboard.current.digit4Key.wasPressedThisFrame) UseSlot(3);
 
                 if (Keyboard.current.qKey.wasPressedThisFrame) UseItem(MissionItem.HealingBrew);
             }
         }
 
-        /// <summary>Pakai item ke-index dari isi tas (dipanggil tombol 1..3).</summary>
+        /// <summary>Pakai item ke-index dari kotak tas (tombol 1..4).</summary>
         private void UseSlot(int index)
         {
             if (_inventory == null) return;
-            IReadOnlyList<MissionItem> items = _inventory.Items;
-            if (items == null || index < 0 || index >= items.Count) return;
-            UseItem(items[index]);
+            MissionItem item = _inventory.ItemAtSlot(index);
+            if (!_inventory.Has(item)) return;
+            UseItem(item);
         }
 
         private void TakePotion(GameObject prop)
@@ -1776,8 +2242,17 @@ namespace BloodSlasher.Mission
                 }
 
                 // 1 klik = 1 ramuan. Punya 2 ramuan = klik 2x untuk memakai keduanya.
+                float hpBefore = _playerHealth.CurrentHealth;
                 _playerHealth.Heal(60f);
+                float healed = _playerHealth.CurrentHealth - hpBefore;   // bisa < 60 kalau HP hampir penuh
                 _inventory.Remove(MissionItem.HealingBrew);
+
+                // tampilkan angka HP yang benar-benar didapat (bukan selalu 60)
+                if (_buffHud != null)
+                {
+                    int shown = Mathf.Max(1, Mathf.RoundToInt(healed));
+                    _buffHud.FlashGain("+" + shown + " HEALTH", 1.4f);
+                }
 
                 int left = _inventory.Count(MissionItem.HealingBrew);
                 _hud.ShowSubtitle(MissionText.UsePotion + (left > 0 ? "  (" + left + " left)" : string.Empty), 2.6f);
@@ -1792,7 +2267,21 @@ namespace BloodSlasher.Mission
                 _flintstoneUsed = true;
                 if (_midPlayer != null) _midPlayer.AddAttackSpeed(25f);   // bilah lebih panas
                 if (_playerFx != null) _playerFx.SetFireBlade(true);      // pedang menyala + trail
+
+                // panel buff kiri-tengah + angka besar sebentar di tengah layar
+                if (_buffHud != null)
+                {
+                    _buffHud.AddBuff("flint", MissionText.BuffFlintValue, MissionText.BuffFlintSource);
+                    _buffHud.FlashGain(MissionText.BuffFlintValue, 1.6f);
+                }
+
+                if (_midPlayer != null)
+                    Debug.Log("[Mission] Runic Flintstone: attack speed sekarang " +
+                              _midPlayer.attackSpeedPercent.ToString("F0") + "% (x" +
+                              _midPlayer.AnimatorAttackSpeed.ToString("F2") + " animator)");
+
                 _hud.ShowSubtitle(MissionText.UseFlintstone, 3.4f);
+
                 if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.8f);
                 return;
             }
@@ -1807,7 +2296,18 @@ namespace BloodSlasher.Mission
                 if (_playerFx != null) _playerFx.SetBloodAura(true);
 
                 // damage naik 2x: cukup untuk menembus kebalannya
+                float before = _hitbox != null ? _hitbox.damage : 0f;
                 if (_hitbox != null) _hitbox.damage *= 2f;
+
+                if (_buffHud != null)
+                {
+                    _buffHud.AddBuff("charm", MissionText.BuffCharmValue, MissionText.BuffCharmSource);
+                    _buffHud.FlashGain("+100% ATTACK DAMAGE", 1.6f);
+                }
+
+                if (_hitbox != null)
+                    Debug.Log("[Mission] Ancestral Blood Charm: damage " +
+                              before.ToString("F0") + " -> " + _hitbox.damage.ToString("F0"));
 
                 _hud.ShowSubtitle(MissionText.UseCharm, 3.4f);
                 if (_uiSfx != null && _chime != null) _uiSfx.PlayOneShot(_chime, 0.8f);
@@ -1998,15 +2498,29 @@ namespace BloodSlasher.Mission
             if (weather != null) weather.SetClearSky(!storm);
         }
 
-        private IEnumerator FadeScreen(float from, float to, float duration)
+        /// <summary>
+        /// Memudarkan tabir hitam misi.
+        /// smoothEase = true memakai ease-in-out (dipakai untuk jembatan ke
+        /// layar ending, supaya perpindahannya tidak "patah").
+        /// </summary>
+        private IEnumerator FadeScreen(float from, float to, float duration, bool smoothEase = false)
         {
             if (_fade == null) yield break;
+
+            if (duration <= 0.0001f)
+            {
+                _fade.alpha = to;
+                yield break;
+            }
+
             _fade.alpha = from;
             float t = 0f;
             while (t < duration)
             {
                 t += Time.unscaledDeltaTime;
-                _fade.alpha = Mathf.Lerp(from, to, t / duration);
+                float k = Mathf.Clamp01(t / duration);
+                float e = smoothEase ? Mathf.SmoothStep(0f, 1f, k) : k;
+                _fade.alpha = Mathf.Lerp(from, to, e);
                 yield return null;
             }
             _fade.alpha = to;
@@ -2032,17 +2546,63 @@ namespace BloodSlasher.Mission
         {
             if (_playerInput != null) _playerInput.enabled = !paused;
             if (_midPlayer != null) _midPlayer.enabled = !paused;
+            ApplyGameplayCursor(paused);
+        }
+
+        /// <summary>
+        /// Kursor selama gameplay: TIDAK terlihat di layar (terkunci di tengah),
+        /// dan hanya muncul saat pemain menekan ESC (mode pause).
+        /// Dipanggil setiap kali status pause berubah.
+        /// </summary>
+        private void ApplyGameplayCursor(bool paused)
+        {
+            if (!_gameplayActive || _endingPhase) return;
+
+            if (paused || !lockCursorDuringPlay)
+            {
+                Cursor.lockState = CursorLockMode.None;
+                Cursor.visible = true;
+                return;
+            }
+
+            Cursor.lockState = CursorLockMode.Locked;
+            Cursor.visible = false;
         }
 
         private void BackToMainMenu()
         {
             ClearEnemiesAndActors();
+            HideMissionUi();          // UI gameplay WAJIB dimatikan sebelum menu
             ExitWorldView();
             Time.timeScale = 1f;
 
             StoryFlow flow = FindFirstObjectByType<StoryFlow>(FindObjectsInactive.Include);
             if (flow != null) flow.AbortAndReturnToMenu();
             else SceneManager.LoadScene(SceneManager.GetActiveScene().name);
+        }
+
+        /// <summary>
+        /// Menyembunyikan SELURUH UI gameplay: panel misi, tas, dialog, panel
+        /// blessing (buff), bar nyawa bos, popup tutorial, tombol pause, dan
+        /// tabir hitamnya.
+        ///
+        /// Wajib dipanggil setiap kali keluar dari gameplay. Dulu UI ini
+        /// dibiarkan hidup, jadi setelah pemain kembali ke menu utama panel
+        /// blessing dan HUD misi masih tergambar di atas layar menu.
+        /// </summary>
+        private void HideMissionUi()
+        {
+            _gameplayActive = false;
+            _tutorialOpen = false;
+
+            if (_hud != null) _hud.SetVisible(false);
+            if (_inventory != null) { _inventory.HidePopup(); _inventory.SetVisible(false); }
+            if (_dialogue != null) _dialogue.SetVisible(false);
+            if (_pause != null) { _pause.allowToggle = false; _pause.SetVisible(false); }
+            if (_bossBar != null) _bossBar.Hide();
+            if (_buffHud != null) { _buffHud.ClearAll(); _buffHud.SetVisible(false); }
+            if (_tutorial != null) _tutorial.SetVisible(false);
+            if (_fade != null) _fade.alpha = 0f;
         }
 
         // ==================================================================

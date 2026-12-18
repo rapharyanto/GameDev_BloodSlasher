@@ -72,6 +72,14 @@ namespace BloodSlasher.Mission
         public static Sprite PauseIcon { get { if (_pause == null) _pause = BuildPause(); return _pause; } }
         public static Sprite EmptySlot { get { if (_emptySlot == null) _emptySlot = BuildEmptySlot(); return _emptySlot; } }
 
+        /// <summary>
+        /// Panah penunjuk arah objective (menghadap ATAS). Diputar oleh
+        /// MissionHud ke arah target di layar.
+        /// </summary>
+        public static Sprite ObjectiveArrow { get { if (_arrow == null) _arrow = BuildObjectiveArrow(); return _arrow; } }
+
+        private static Sprite _arrow;
+
         // ==================================================================
         // Painter
         // ==================================================================
@@ -444,6 +452,40 @@ namespace BloodSlasher.Mission
             p.RoundRect(34, 59, 60, 10, 5f, cream);
             p.RoundRect(34, 32, 60, 10, 5f, cream);
             return p.ToSprite("Icon_Pause");
+        }
+
+        // ==================================================================
+        // Panah objective (menunjuk ke atas; diputar oleh HUD)
+        // ==================================================================
+
+        private static Sprite BuildObjectiveArrow()
+        {
+            Painter p = new Painter();
+
+            Color edge = C(0.12f, 0.03f, 0.03f, 0.90f);
+            Color fill = C(0.95f, 0.33f, 0.26f);
+            Color shine = C(1f, 0.62f, 0.48f, 0.85f);
+
+            // Bentuk panah standar: ujung di atas (y=122), ekor di bawah (y=16).
+            Vector2[] outer =
+            {
+                new Vector2(64, 122), new Vector2(118, 62), new Vector2(80, 62),
+                new Vector2(80, 16), new Vector2(48, 16), new Vector2(48, 62),
+                new Vector2(10, 62)
+            };
+
+            // skala kecil di sekitar titik (64, 46) untuk isi di dalam garis tepi
+            Vector2[] inner = new Vector2[outer.Length];
+            Vector2 pivot = new Vector2(64f, 46f);
+            for (int i = 0; i < outer.Length; i++)
+                inner[i] = pivot + (outer[i] - pivot) * 0.80f;
+
+            p.Poly(outer, edge);
+            p.Poly(inner, fill);
+            // kilau tipis di sisi kiri kepala panah
+            p.Line(new Vector2(64, 112), new Vector2(44, 66), 3.2f, shine);
+
+            return p.ToSprite("Icon_ObjectiveArrow");
         }
 
         private static Sprite BuildEmptySlot()

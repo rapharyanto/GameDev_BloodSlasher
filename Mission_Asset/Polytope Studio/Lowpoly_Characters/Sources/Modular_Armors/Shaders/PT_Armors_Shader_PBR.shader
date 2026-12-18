@@ -266,6 +266,20 @@ Shader "Polytope Studio/ PT_Medieval Armors Shader URP PBR"
 			#pragma multi_compile _ DYNAMICLIGHTMAP_ON
 			#pragma multi_compile _ USE_LEGACY_LIGHTMAPS
 
+			// ------------------------------------------------------------------
+			// DITAMBAHKAN (bukan dari Polytope): BUILD FIX untuk DX11.
+			// Shader ini memakai 9 sampler tekstur mask (skin/leather/cloth/metal/
+			// gems/feathers/base/coat-of-arms). Varian dengan lightmap baked
+			// menambah 3 sampler lagi (unity_Lightmaps, unity_LightmapsInd,
+			// unity_ShadowMasks) sehingga melewati batas 16 sampler ps_5_0:
+			//   "maximum ps_5_0 sampler register index (16) exceeded"
+			// Armor ini objek DINAMIS (tidak di-bake lightmap), jadi varian itu
+			// tidak dipakai: cukup skip -> build lolos, tampilan tidak berubah.
+			// Kalau suatu saat armor dijadikan static-lightmapped, hapus 4 baris
+			// skip_variants di bawah (atau kurangi sampler mask-nya).
+			// ------------------------------------------------------------------
+			#pragma skip_variants LIGHTMAP_ON DIRLIGHTMAP_COMBINED SHADOWS_SHADOWMASK LIGHTMAP_SHADOW_MIXING
+
 			#pragma vertex vert
 			#pragma fragment frag
 
