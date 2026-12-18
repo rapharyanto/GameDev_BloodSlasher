@@ -51,6 +51,12 @@ namespace EPCombat
         [Tooltip("Skala Canvas world space. 0.01 = bar selebar 1.6 meter.")]
         public float worldScale = 0.01f;
 
+        [Tooltip("Gaya MOBA: ukuran bar di layar tetap sama walau monster jauh/dekat.")]
+        public bool constantScreenSize = true;
+
+        [Tooltip("Jarak acuan untuk constantScreenSize (meter).")]
+        public float referenceDistance = 12f;
+
         [Tooltip("Selalu menghadap kamera/player (billboard 2D).")]
         public bool faceCamera = true;
 
@@ -94,6 +100,7 @@ namespace EPCombat
 
         private void OnEnable()
         {
+            _cam = null;                       // cari kamera lagi (scene bisa ganti)
             if (health != null) health.Damaged += OnDamaged;
             if (health != null) _displayed01 = health.HealthPercent;
         }
@@ -116,22 +123,41 @@ namespace EPCombat
             return imgs.Length > 0 ? imgs[imgs.Length - 1] : null;
         }
 
+        /// <summary>
+        /// Kamera yang dipakai sebagai acuan billboard.
+        /// Camera.main DULU selalu null saat bermain (kamera misi dibuat runtime
+        /// tanpa tag MainCamera), jadi bar diam mengikuti rotasi monster. Sekarang
+        /// dicari berlapis: cache -> Camera.main -> kamera aktif mana pun.
+        /// </summary>
+        private Transform ResolveCamera()
+        {
+            if (_cam != null && _cam.gameObject.activeInHierarchy) return _cam;
+
+            Camera c = Camera.main;
+            if (c == null)
+            {
+                Camera[] cams = Camera.allCameras;
+                for (int i = 0; i < cams.Length; i++)
+                {
+                    if (cams[i] != null && cams[i].isActiveAndEnabled) { c = cams[i]; break; }
+                }
+            }
+
+            _cam = c != null ? c.transform : null;
+            return _cam;
+        }
+
         private void LateUpdate()
         {
             // ---- posisi: selalu di atas kepala ----
             transform.localPosition = new Vector3(sidewaysOffset, heightOffset, 0f);
-            transform.localScale = Vector3.one * Mathf.Max(0.0001f, worldScale);
 
-            // ---- orientasi: billboard 2D menghadap player/kamera ----
+            // ---- orientasi: billboard 2D menghadap kamera (gaya Mobile Legends) ----
+            Transform cam = ResolveCamera();
+
             if (faceCamera)
             {
-                // Utamakan kamera: bar jadi selalu sejajar layar (gaya Mobile Legends),
-                // jadi terbaca lurus dari sudut pandang pemain. Kalau tidak ada kamera,
-                // baru pakai transform player.
-                if (_cam == null && Camera.main != null) _cam = Camera.main.transform;
-
-                Transform t = _cam != null ? _cam : faceTarget;
-
+                Transform t = cam != null ? cam : faceTarget;
                 if (t != null)
                 {
                     // Samakan rotasi dengan kamera -> bidang UI selalu tegak lurus
@@ -139,6 +165,16 @@ namespace EPCombat
                     transform.rotation = t.rotation;
                 }
             }
+
+            // ---- skala: gaya MOBA, ukuran di layar tetap ----
+            float scale = Mathf.Max(0.0001f, worldScale);
+            if (constantScreenSize && cam != null)
+            {
+                float dist = Vector3.Distance(cam.position, transform.position);
+                float k = dist / Mathf.Max(0.5f, referenceDistance);
+                scale *= Mathf.Clamp(k, 0.45f, 3.2f);
+            }
+            transform.localScale = Vector3.one * scale;
 
             // ---- isi bar ----
             if (fill == null || health == null) return;

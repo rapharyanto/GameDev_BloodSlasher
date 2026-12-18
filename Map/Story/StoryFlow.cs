@@ -34,11 +34,12 @@ namespace BloodSlasher.Story
         public bool skipToMission = false;
         [Range(1, 3)] public int startMission = 1;
 
-        [Header("Integrasi gameplay")]
-        [Tooltip("Setelah paragraf pembuka MISSION I selesai, serahkan kontrol ke gameplay: " +
-                 "POV pindah ke Main Camera yang mengikuti hero, lalu alur narasi berhenti. " +
-                 "Matikan kalau mau menjalankan narasi Mission 1 -> 2 -> 3 -> ending penuh.")]
-        public bool handoffAfterMission1 = true;
+        [Header("Gameplay")]
+        [Tooltip("Kalau true: setelah narasi bab Mission I, pemain benar-benar bermain " +
+                 "(berjalan, bertempur, dialog NPC, bos, ending).")]
+        public bool enableGameplay = true;
+
+        [System.NonSerialized] public BloodSlasher.Mission.MissionDirector missionDirector;
 
         private bool _typingDone;
         private bool _storyRunning;
@@ -73,6 +74,15 @@ namespace BloodSlasher.Story
             if (_advanceCount <= 0) return false;
             _advanceCount--;
             return true;
+        }
+
+        /// <summary>
+        /// Menambah satu "klik" secara programatik. Dipakai untuk pengujian
+        /// otomatis alur cerita tanpa benar-benar menekan SPASI.
+        /// </summary>
+        public void AdvanceOnce()
+        {
+            _advanceCount++;
         }
 
         private void ClearAdvance()
@@ -113,50 +123,70 @@ namespace BloodSlasher.Story
             yield return null;
 
             // ---------------- PROLOGUE ----------------
+            // Hanya prologue yang tampil di layar hitam. Mission 1 TIDAK lagi
+            // dinarasikan di sini: pemain baru tahu ada misi ketika sudah
+            // melewati gerbang desa (HUD mission muncul di scene gameplay).
             if (!skipToMission)
             {
                 yield return PlayChapter(StoryText.PrologueChapter, StoryText.PrologueTitle,
-                                         null, StoryText.Prologue, 0.55f);
+                                         null, StoryText.Prologue, 0.55f, 0.93f);
             }
 
-            // ---------------- MISSION 1 ----------------
-            if (!skipToMission || startMission <= 1)
-            {
-                yield return PlayChapter(StoryText.Mission1Chapter, StoryText.Mission1Title,
-                                         null, new[] { StoryText.Mission1Intro }, 0.55f);
+            bool gameplay = enableGameplay && missionDirector != null;
 
-                // Di sini narasi berhenti dan gameplay mengambil alih:
-                // POV pindah dari kamera prolog ke Main Camera yang mengikuti hero.
-                if (handoffAfterMission1)
+            // ==============================================================
+            // JALUR LAMA (teks saja) — tetap dipakai kalau gameplay dimatikan
+            // ==============================================================
+            if (!gameplay)
+            {
+                if (!skipToMission || startMission <= 1)
+                    yield return PlayDialogue(StoryText.Mission1Speaker, StoryText.Mission1Reward);
+
+                if (!skipToMission || startMission <= 2)
                 {
-                    yield return HandoffToGameplay();
-                    yield break;
+                    yield return PlayChapter(StoryText.Mission2Chapter, StoryText.Mission2Title,
+                                             null, new[] { StoryText.Mission2Intro }, 0.55f, 0.25f);
+                    yield return PlayDialogue(StoryText.Mission2Speaker, StoryText.Mission2Reward);
                 }
 
-                yield return PlayDialogue(StoryText.Mission1Speaker, StoryText.Mission1Reward);
+                if (!skipToMission || startMission <= 3)
+                {
+                    yield return PlayChapter(StoryText.Mission3Chapter, StoryText.Mission3Title,
+                                             null, new[] { StoryText.Mission3Intro }, 0.55f, 0.25f);
+                }
+
+                StoryEnding textEnding = forceEnding ? forcedEnding : StoryEnding.Happy;
+                yield return PlayEnding(textEnding);
+                yield return ReturnToMainMenu();
+                yield break;
             }
 
-            // ---------------- MISSION 2 ----------------
-            if (!skipToMission || startMission <= 2)
+            // ==============================================================
+            // JALUR GAMEPLAY
+            //   narasi bab -> pemain bermain misi 1..3 -> ending
+            // ==============================================================
+            if (view != null)
             {
-                yield return PlayChapter(StoryText.Mission2Chapter, StoryText.Mission2Title,
-                                         null, new[] { StoryText.Mission2Intro }, 0.55f);
-
-                yield return PlayDialogue(StoryText.Mission2Speaker, StoryText.Mission2Reward);
+                if (view.fadeImage != null) yield return view.FadeTo(1f, 0.5f);
+                view.ClearText();
+                if (view.hintLabel != null) view.hintLabel.text = string.Empty;
             }
 
-            // ---------------- MISSION 3 ----------------
-            if (!skipToMission || startMission <= 3)
-            {
-                yield return PlayChapter(StoryText.Mission3Chapter, StoryText.Mission3Title,
-                                         null, new[] { StoryText.Mission3Intro }, 0.55f);
-            }
+            ClearAdvance();
 
-            // ---------------- ENDING ----------------
-            StoryEnding ending = forceEnding ? forcedEnding : StoryEnding.Happy;
+            if (view != null) view.SetVisible(false);
+
+            yield return missionDirector.BeginGameplay();
+
+            yield return missionDirector.RunMissions();
+
+            StoryEnding ending = missionDirector.Ending;
+            if (forceEnding) ending = forcedEnding;
+
+            // Layar hitam + naskah ending (yang sudah ada), lalu animasi desa.
             yield return PlayEnding(ending);
+            yield return missionDirector.FinishEnding(ending);
 
-            // ---------------- KEMBALI KE MAIN MENU ----------------
             yield return ReturnToMainMenu();
         }
 
@@ -166,11 +196,13 @@ namespace BloodSlasher.Story
 
         /// <summary>Judul bab + beberapa paragraf narasi.</summary>
         private IEnumerator PlayChapter(string chapter, string title, string speaker,
-                                        string[] paragraphs, float fadeFromBlack)
+                                        string[] paragraphs, float fadeFromBlack, float dimAfter = 0.86f)
         {
-            // dari hitam pekat -> sedikit lebih terang supaya teks terbaca
+            // dari hitam pekat -> sesuai kebutuhan bab:
+            //   prologue  : hampir hitam (0.93) — memang layar gelap
+            //   misi 1-3  : tipis (0.25) supaya desa tetap terlihat di belakang teks
             if (view.fadeImage != null)
-                yield return view.FadeTo(0.86f, fadeFromBlack);
+                yield return view.FadeTo(dimAfter, fadeFromBlack);
 
             for (int p = 0; p < paragraphs.Length; p++)
             {
@@ -181,27 +213,6 @@ namespace BloodSlasher.Story
         private IEnumerator PlayDialogue(string speaker, string line)
         {
             yield return ShowAndWait(null, null, speaker, line);
-        }
-
-        /// <summary>
-        /// Serahkan kendali dari narasi ke gameplay: nyalakan hero, Main Camera,
-        /// spawner, dan HUD; matikan kamera sinematik + canvas menu; lalu buka
-        /// layar hitam. Setelah ini alur narasi berhenti (yield break di pemanggil)
-        /// dan pemain memegang kontrol penuh.
-        /// </summary>
-        private IEnumerator HandoffToGameplay()
-        {
-            Mission1Handoff handoff = FindAnyObjectByType<Mission1Handoff>(FindObjectsInactive.Include);
-            if (handoff == null) handoff = gameObject.AddComponent<Mission1Handoff>();
-
-            // Klik yang dipakai untuk menutup narasi terakhir jangan sampai
-            // terbaca sebagai input gameplay (mis. langsung menebas).
-            ClearAdvance();
-
-            yield return handoff.Run(view);
-
-            _storyRunning = false;
-            ClearAdvance();
         }
 
         /// <summary>
@@ -224,7 +235,11 @@ namespace BloodSlasher.Story
             if (skipped)
             {
                 StopCoroutine(typing);
-                if (view != null) view.ShowImmediate(body);
+                if (view != null)
+                {
+                    view.StopTypingSfx();      // klik yang masih berbunyi ikut dimatikan
+                    view.ShowImmediate(body);
+                }
                 _typingDone = true;
                 // Klik yang dipakai mempercepat ketikan bukan klik "lanjut".
                 ClearAdvance();
@@ -268,9 +283,28 @@ namespace BloodSlasher.Story
 
         private IEnumerator PlayEnding(StoryEnding ending)
         {
+            // narasi ending butuh canvas narasi yang sempat disembunyikan saat gameplay
+            if (view != null)
+            {
+                view.SetVisible(true);
+                view.ClearText();
+            }
+
             // Layar hitam lagi sebagai transisi
             if (view.fadeImage != null)
                 yield return view.FadeTo(1f, fadeOutDuration);
+
+            // Layar sudah hitam total lewat fade narasi. Sekarang turunkan tabir hitam
+            // milik gameplay (MissionFadeCanvas) yang sempat dinaikkan ke urutan 5000
+            // saat blackout ending. Kalau dibiarkan di urutan 5000, canvas narasi
+            // (StoryCanvas, urutan 200) tertutup total: pemain hanya melihat LAYAR
+            // HITAM KOSONG padahal teks ending sedang diketik di bawahnya.
+            if (missionDirector != null) missionDirector.LowerEndingFade();
+
+            // Kursor dimunculkan supaya pemain bisa klik untuk lanjut membaca ending
+            // (selama gameplay kursor dikunci & disembunyikan oleh MissionDirector).
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
 
             // Suasana badai tetap hidup sepanjang ending (hujan + guntur).
             if (view != null)
@@ -311,12 +345,42 @@ namespace BloodSlasher.Story
                 view.SetVisible(false);
             }
 
+            if (missionDirector != null) missionDirector.Shutdown();
+
             _storyRunning = false;
 
             // Muat ulang scene: main menu kembali seperti semula (loading screen
             // -> menu), dan achievement baru sudah tersimpan di PlayerPrefs.
             Scene scene = SceneManager.GetActiveScene();
             SceneManager.LoadScene(scene.name);
+        }
+
+        /// <summary>
+        /// Dipakai tombol "BACK TO MAIN MENU" di menu pause: hentikan cerita di
+        /// tengah jalan, bersihkan dunia gameplay, lalu muat ulang scene menu.
+        /// </summary>
+        public void AbortAndReturnToMenu()
+        {
+            StopAllCoroutines();
+            _storyRunning = false;
+            _advanceCount = 0;
+            _typingDone = false;
+            _skipTypingRequested = false;
+
+            if (view != null)
+            {
+                view.ClearText();
+                view.SetStormActive(false);
+                view.SetVisible(false);
+            }
+
+            if (missionDirector != null) missionDirector.Shutdown();
+
+            Time.timeScale = 1f;
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+
+            SceneManager.LoadScene(SceneManager.GetActiveScene().name);
         }
     }
 }

@@ -107,6 +107,8 @@ namespace BloodSlasher.Weather
         public float rainGustSpeed = 0.16f;
         [Tooltip("Getaran halus per tetes supaya tidak semua jatuh sejajar sempurna.")]
         public float rainWobble = 0.10f;
+        [Tooltip("Batas kemiringan hujan (faktor x kecepatan jatuh). 0.16 ~ 9 derajat dari vertikal.")]
+        public float maxWindTiltFactor = 0.16f;
 
         [Header("Hujan - riak air di tanah")]
         public bool rainSplashEnabled = true;
@@ -150,6 +152,24 @@ namespace BloodSlasher.Weather
         private readonly List<Light> _torchLights = new List<Light>();
         private readonly List<ParticleSystem> _torchParticles = new List<ParticleSystem>();
         private readonly List<twinkle> _torchTwinkles = new List<twinkle>();
+        private readonly List<float> _torchLightIntensity = new List<float>();
+
+        // ------------------------------------------------------------------
+        // LANGIT CERAH (happy ending / main menu setelah happy ending)
+        // ------------------------------------------------------------------
+
+        [Header("Langit cerah - happy ending")]
+        [Tooltip("ON = badai berhenti, hujan mati, desa disinari matahari pagi.")]
+        public bool clearSky = false;
+        public Color daySunColor = new Color(1f, 0.94f, 0.82f);
+        public float daySunIntensity = 1.25f;
+        public Color dayAmbient = new Color(0.52f, 0.58f, 0.68f);
+        public Color dayFogColor = new Color(0.74f, 0.79f, 0.86f);
+        public float dayFogDensity = 0.0005f;
+        public Color daySkyTint = new Color(1f, 1f, 1f);
+        public float daySkyExposure = 1.05f;
+        public float dayPostExposure = 0.12f;
+
         private bool _torchesCollected;
         private float _nextFlash;
         private Coroutine _flashRoutine;
@@ -175,11 +195,48 @@ namespace BloodSlasher.Weather
         private void Awake()
         {
             CollectTorches();
-            DisableTorches();
+
+            // Tampilan hujan dipaksa "realistis" di sini (lihat komentar di
+            // ApplyRealisticRainSettings) karena nilai yang tersimpan di scene
+            // masih versi lama: garis panjang, tipis, dan jarang.
+            ApplyRealisticRainSettings();
+
+            // Cuaca menu SELALU ditentukan data permainan, bukan nilai serialized:
+            //   happy ending tercapai -> cerah, selain itu -> malam hujan badai.
+            clearSky = BloodSlasher.Story.AchievementStore.MenuBright;
+
+            if (!clearSky) DisableTorches();
             EnsureAudio();
             ApplyStormNight();
             ConfigureRain();
             _nextFlash = Random.Range(0.8f, 2.5f);
+        }
+
+        /// <summary>
+        /// Menyetel parameter hujan supaya terlihat seperti air, bukan garis.
+        ///
+        ///   * tetes lebih pendek (streak 0.035) tapi lebih lebar & lebih banyak
+        ///   * cipratan (ripple) di tanah dirapatkan dan diperbesar
+        ///
+        /// Nilai di scene bisa berbeda, jadi di-clamp di sini supaya hasilnya
+        /// konsisten di semua build.
+        /// </summary>
+        private void ApplyRealisticRainSettings()
+        {
+            rainDropWidth = Mathf.Clamp(rainDropWidth, 0.040f, 0.070f);
+            rainStreakScale = Mathf.Clamp(rainStreakScale, 0.018f, 0.040f);
+            rainDropsPerSecond = Mathf.Max(rainDropsPerSecond, 12000f);
+            rainMaxDrops = Mathf.Max(rainMaxDrops, 45000);
+
+            rainSplashEnabled = true;
+            rainSplashPerSecond = Mathf.Max(rainSplashPerSecond, 5200f);
+            rainSplashSize = Mathf.Clamp(rainSplashSize, 0.20f, 0.34f);
+            rainSplashRadius = Mathf.Clamp(rainSplashRadius, 26f, 46f);
+            rainSplashMaxParticles = Mathf.Max(rainSplashMaxParticles, 4200);
+
+            // kabut basah tipis di sekitar kamera menambah kesan hujan nyata
+            rainHaze = true;
+            rainHazeDensity = Mathf.Clamp(rainHazeDensity, 0.02f, 0.06f);
         }
 
         private void Start()
@@ -209,6 +266,13 @@ namespace BloodSlasher.Weather
             UpdateRainLightningBoost(Time.deltaTime);
 
             if (!Application.isPlaying) return;
+
+            // Langit cerah: tidak ada obor padam, tidak ada hujan, tidak ada petir.
+            if (clearSky)
+            {
+                SuppressStorm();
+                return;
+            }
 
             // Obor tetap mati walaupun ada script lain yang mencoba menyalakannya.
             DisableTorches();
@@ -252,6 +316,12 @@ namespace BloodSlasher.Weather
 
         public void ApplyStormNight()
         {
+            if (clearSky)
+            {
+                ApplyClearSky();
+                return;
+            }
+
             if (sun != null)
             {
                 sun.color = moonColor;
@@ -320,8 +390,13 @@ namespace BloodSlasher.Weather
 
             if (rainAudio != null)
             {
-                rainAudio.volume = rainVolume;
-                rainAudio.mute = false;
+                // Suara hujan versi LAMA dimatikan permanen. Yang dipakai sekarang
+                // aset baru: Assets/Mission_Asset/Sound Effect/rain_bgm_sound.ogg
+                // (dimuat lewat Resources/Mission/rain_bgm_sound oleh MissionDirector
+                // dan StoryBootstrap), bukan klip bawaan scene ini.
+                rainAudio.volume = 0f;
+                rainAudio.mute = true;
+                rainAudio.Stop();
             }
 
             if (lightningLight != null)
@@ -331,6 +406,92 @@ namespace BloodSlasher.Weather
             }
 
             ApplyPostExposure();
+        }
+
+        /// <summary>
+        /// Badai <-> cerah. Dipakai director misi: badai saat bermain, cerah saat
+        /// happy ending (dan tetap badai untuk bad ending).
+        /// </summary>
+        public void SetClearSky(bool clear)
+        {
+            clearSky = clear;
+
+            if (clear)
+            {
+                SuppressStorm();
+                ApplyClearSky();
+            }
+            else
+            {
+                ApplyStormNight();
+                ConfigureRain();
+                if (!IsSuppressedByLoading()) PrimeRainVolume();
+                if (rainAudio != null) rainAudio.mute = false;
+            }
+        }
+
+        /// <summary>Matikan hujan, petir, dan kabut hujan (tanpa menyentuh lighting).</summary>
+        private void SuppressStorm()
+        {
+            if (rain != null && rain.isPlaying)
+                rain.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            if (rainSplash != null && rainSplash.isPlaying)
+                rainSplash.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+
+            if (rainAudio != null) rainAudio.mute = true;
+            if (lightningLight != null) lightningLight.intensity = 0f;
+            if (rainHazeLight != null) rainHazeLight.enabled = false;
+            if (rainScreen != null) rainScreen.gameObject.SetActive(false);
+
+            if (_flashRoutine != null)
+            {
+                StopCoroutine(_flashRoutine);
+                _flashRoutine = null;
+            }
+        }
+
+        /// <summary>Pencahayaan siang yang bersih: matahari pagi, kabut tipis, langit terang.</summary>
+        private void ApplyClearSky()
+        {
+            if (sun != null)
+            {
+                sun.color = daySunColor;
+                sun.intensity = daySunIntensity;
+                sun.transform.rotation = Quaternion.Euler(38f, 28f, 0f);
+                sun.shadows = LightShadows.Soft;
+                RenderSettings.sun = sun;
+            }
+
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = dayAmbient;
+            RenderSettings.ambientIntensity = 1f;
+
+            RenderSettings.fog = true;
+            RenderSettings.fogMode = FogMode.Exponential;
+            RenderSettings.fogColor = dayFogColor;
+            RenderSettings.fogDensity = dayFogDensity;
+
+            if (skyboxMaterial != null)
+            {
+                if (skyboxMaterial.HasProperty("_Tint")) skyboxMaterial.SetColor("_Tint", daySkyTint);
+                if (skyboxMaterial.HasProperty("_Exposure")) skyboxMaterial.SetFloat("_Exposure", daySkyExposure);
+                RenderSettings.skybox = skyboxMaterial;
+            }
+
+            if (rainScreen != null) rainScreen.gameObject.SetActive(false);
+            if (rainHazeLight != null) rainHazeLight.enabled = false;
+            if (rainAudio != null) rainAudio.mute = true;
+            if (lightningLight != null) lightningLight.intensity = 0f;
+
+            postExposure = dayPostExposure;
+            ApplyPostExposure();
+
+            // Pagi yang cerah: obor dinyalakan kembali (di malam badai obor mati
+            // karena hujan; saat terang tidak perlu dimatikan).
+            RestoreTorches();
+
+            DynamicGI.UpdateEnvironment();
         }
 
         /// <summary>
@@ -718,14 +879,18 @@ namespace BloodSlasher.Weather
             float wx = rainWindDirection.x + (gx + fast) * rainGustStrength;
             float wz = rainWindDirection.y + (gz - fast) * rainGustStrength;
 
-            float maxWind = rainFallSpeed * 0.42f;
-            Vector2 wind = new Vector2(wx, wz);
-            if (wind.magnitude > maxWind) wind = wind.normalized * maxWind;
-
             // Kemiringan hujan = arah angin dibanding kecepatan jatuh.
             // Karena yang diputar hanya transform (bukan posisi), volume hujan
             // tetap di tempat yang sama; hanya sudut jatuhnya yang berubah.
-            ApplyRainFallDirection(wind.x, wind.y);
+            //
+            // Batas kemiringan dibuat kecil (default 16% dari kecepatan jatuh
+            // ~ 9 derajat) supaya hujan terlihat jatuh hampir tegak. Sebelumnya
+            // batasnya 42% sehingga streak terlihat miring seperti garis diagonal.
+            float maxWind = rainFallSpeed * Mathf.Clamp(maxWindTiltFactor, 0.02f, 0.35f);
+            Vector2 clamped = new Vector2(wx, wz);
+            if (clamped.magnitude > maxWind) clamped = clamped.normalized * maxWind;
+
+            ApplyRainFallDirection(clamped.x, clamped.y);
         }
 
         // ------------------------------------------------------------------
@@ -840,7 +1005,47 @@ namespace BloodSlasher.Weather
             foreach (ParticleSystem p in root.GetComponentsInChildren<ParticleSystem>(true)) _torchParticles.Add(p);
             foreach (twinkle t in root.GetComponentsInChildren<twinkle>(true)) _torchTwinkles.Add(t);
 
+            // simpan intensitas asli supaya bisa dinyalakan lagi saat cuaca cerah
+            _torchLightIntensity.Clear();
+            for (int i = 0; i < _torchLights.Count; i++)
+                _torchLightIntensity.Add(_torchLights[i] != null ? _torchLights[i].intensity : 1f);
+
             _torchesCollected = true;
+        }
+
+        /// <summary>
+        /// Nyalakan kembali semua obor (dipakai saat langit cerah: pagi setelah
+        /// happy ending / main menu cerah). Sebelumnya obor mati permanen karena
+        /// hanya ada DisableTorches tanpa kebalikannya.
+        /// </summary>
+        public void RestoreTorches()
+        {
+            if (!disableAllTorches) return;
+            if (!_torchesCollected) CollectTorches();
+
+            for (int i = 0; i < _torchTwinkles.Count; i++)
+            {
+                if (_torchTwinkles[i] != null && !_torchTwinkles[i].enabled) _torchTwinkles[i].enabled = true;
+            }
+
+            for (int i = 0; i < _torchLights.Count; i++)
+            {
+                Light l = _torchLights[i];
+                if (l == null) continue;
+                l.enabled = true;
+                if (_torchLightIntensity.Count > i && _torchLightIntensity[i] > 0.01f)
+                    l.intensity = _torchLightIntensity[i];
+                else if (l.intensity < 0.01f)
+                    l.intensity = 1.2f;      // nilai wajar kalau dulu ikut dimatikan
+            }
+
+            for (int i = 0; i < _torchParticles.Count; i++)
+            {
+                ParticleSystem ps = _torchParticles[i];
+                if (ps == null) continue;
+                if (!ps.gameObject.activeSelf) ps.gameObject.SetActive(true);
+                if (!ps.isPlaying) ps.Play();
+            }
         }
 
         public void DisableTorches()

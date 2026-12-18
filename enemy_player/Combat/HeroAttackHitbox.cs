@@ -18,7 +18,7 @@ namespace EPCombat
     /// Jadi kalau klik kiri di-spam tapi combo-nya belum jalan, musuh TIDAK kena
     /// damage tambahan. Satu tebasan = satu kali damage per target.
     /// </summary>
-    [RequireComponent(typeof(Animator))]
+    [RequireComponent(typeof(Collider))]
     public class HeroAttackHitbox : MonoBehaviour
     {
         [Header("Area Tebasan")]
@@ -70,6 +70,7 @@ namespace EPCombat
         private void Awake()
         {
             _animator = GetComponent<Animator>();
+            if (_animator == null) _animator = GetComponentInChildren<Animator>();
             _selfHealth = GetComponent<Health>();
 
             foreach (string n in attackStateNames)

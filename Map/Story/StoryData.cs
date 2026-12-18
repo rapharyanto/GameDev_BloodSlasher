@@ -107,8 +107,16 @@ namespace BloodSlasher.Story
     }
 
     /// <summary>
-    /// Achievement yang tersimpan permanen di PlayerPrefs, sehingga tetap ada
-    /// setelah game ditutup dan terbaca lagi saat main menu dibuka.
+    /// Achievement MILIK SATU SESI (tidak ditulis ke disk).
+    ///
+    /// Aturan desain dari pemain: setiap kali game dibuka dari loading screen,
+    /// pemain harus merasa seperti pemain baru — tidak ada trofi yang sudah
+    /// terbuka, dan cuaca selalu mulai dari hujan. Karena itu data ending
+    /// TIDAK disimpan permanen; begitu game ditutup, semuanya hilang.
+    ///
+    /// Sisa data lama di PlayerPrefs (dari versi game sebelumnya) dihapus sekali
+    /// di <see cref="ResetForNewSession"/> supaya save lama tidak "membocorkan"
+    /// trofi ke sesi baru.
     /// </summary>
     public static class AchievementStore
     {
@@ -121,27 +129,86 @@ namespace BloodSlasher.Story
         public const string EternalName = "ETERNAL RAIN";
         public const string EternalDesc = "Darkness swallowed Valdris Village in an endless storm.";
 
+        // kunci lama (versi yang masih menyimpan ke disk) — hanya untuk dibersihkan
         private const string Prefix = "bloodslasher.achievement.";
         private const string EndingPrefix = "bloodslasher.ending.";
         private const string StorySeenKey = "bloodslasher.story.seen";
+        private const string MenuBrightKey = "bloodslasher.menu.bright";
+
+        // ---- state sesi (in-memory, tidak pernah di-Save) ----
+        private static bool _savior;
+        private static bool _eternal;
+        private static bool _endingHappy;
+        private static bool _endingBad;
+        private static bool _storySeen;
+        private static bool _menuBright;
+
+        /// <summary>
+        /// Dipanggil sekali saat game baru dibuka: kosongkan achievement dan
+        /// bersihkan sisa PlayerPrefs dari versi lama.
+        /// </summary>
+        public static void ResetForNewSession()
+        {
+            _savior = false;
+            _eternal = false;
+            _endingHappy = false;
+            _endingBad = false;
+            _storySeen = false;
+            _menuBright = false;
+
+            // buang jejak versi lama supaya benar-benar mulai dari nol
+            PlayerPrefs.DeleteKey(Prefix + SaviorId);
+            PlayerPrefs.DeleteKey(Prefix + EternalId);
+            PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Happy);
+            PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Bad);
+            PlayerPrefs.DeleteKey(StorySeenKey);
+            PlayerPrefs.DeleteKey(MenuBrightKey);
+            PlayerPrefs.Save();
+        }
+
+        /// <summary>
+        /// True kalau main menu harus tampil CERAH (ending terakhir yang dicapai
+        /// adalah happy ending). Bad ending memaksa menu tetap gelap & hujan.
+        /// Hanya berlaku dalam sesi yang sama — buka game lagi = hujan.
+        /// </summary>
+        public static bool MenuBright
+        {
+            get { return _menuBright; }
+        }
+
+        public static void SetMenuBright(bool bright)
+        {
+            _menuBright = bright;
+        }
 
         public static bool IsUnlocked(string id)
         {
-            return PlayerPrefs.GetInt(Prefix + id, 0) == 1;
+            if (id == SaviorId) return _savior;
+            if (id == EternalId) return _eternal;
+            return false;
         }
 
         /// <summary>Membuka achievement. Mengembalikan true kalau BARU terbuka.</summary>
         public static bool Unlock(string id)
         {
-            if (IsUnlocked(id)) return false;
-            PlayerPrefs.SetInt(Prefix + id, 1);
-            PlayerPrefs.Save();
-            return true;
+            if (id == SaviorId)
+            {
+                if (_savior) return false;
+                _savior = true;
+                return true;
+            }
+            if (id == EternalId)
+            {
+                if (_eternal) return false;
+                _eternal = true;
+                return true;
+            }
+            return false;
         }
 
         public static bool HasAnyEnding
         {
-            get { return IsUnlocked(SaviorId) || IsUnlocked(EternalId); }
+            get { return _savior || _eternal; }
         }
 
         public static int UnlockedCount
@@ -149,50 +216,43 @@ namespace BloodSlasher.Story
             get
             {
                 int n = 0;
-                if (IsUnlocked(SaviorId)) n++;
-                if (IsUnlocked(EternalId)) n++;
+                if (_savior) n++;
+                if (_eternal) n++;
                 return n;
             }
         }
 
         public const int TotalAchievements = 2;
 
-        /// <summary>
-        /// Menandai ending tertentu sudah pernah dilihat. Dipakai untuk memberi
-        /// tanda di panel achievement (ending mana yang sudah dicapai).
-        /// </summary>
+        /// <summary>Menandai ending tertentu sudah pernah dilihat pada sesi ini.</summary>
         public static void MarkEndingSeen(StoryEnding ending)
         {
-            PlayerPrefs.SetInt(EndingPrefix + (int)ending, 1);
-            PlayerPrefs.Save();
+            if (ending == StoryEnding.Happy) _endingHappy = true;
+            else if (ending == StoryEnding.Bad) _endingBad = true;
         }
 
         public static bool HasSeenEnding(StoryEnding ending)
         {
-            return PlayerPrefs.GetInt(EndingPrefix + (int)ending, 0) == 1;
+            if (ending == StoryEnding.Happy) return _endingHappy;
+            if (ending == StoryEnding.Bad) return _endingBad;
+            return false;
         }
 
-        /// <summary>True kalau prolog sudah pernah dimainkan (dipakai untuk skip intro).</summary>
+        /// <summary>True kalau prolog sudah dimainkan (dipakai untuk skip intro).</summary>
         public static bool StorySeen
         {
-            get { return PlayerPrefs.GetInt(StorySeenKey, 0) == 1; }
+            get { return _storySeen; }
         }
 
         public static void MarkStorySeen()
         {
-            PlayerPrefs.SetInt(StorySeenKey, 1);
-            PlayerPrefs.Save();
+            _storySeen = true;
         }
 
-        /// <summary>Hapus semua data achievement (untuk testing).</summary>
+        /// <summary>Hapus semua data achievement sesi ini (untuk testing).</summary>
         public static void ResetAll()
         {
-            PlayerPrefs.DeleteKey(Prefix + SaviorId);
-            PlayerPrefs.DeleteKey(Prefix + EternalId);
-            PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Happy);
-            PlayerPrefs.DeleteKey(EndingPrefix + (int)StoryEnding.Bad);
-            PlayerPrefs.DeleteKey(StorySeenKey);
-            PlayerPrefs.Save();
+            ResetForNewSession();
         }
     }
 }

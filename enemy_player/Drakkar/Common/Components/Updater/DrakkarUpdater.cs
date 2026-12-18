@@ -152,7 +152,7 @@ namespace Drakkar
 		#if UPDATER_DEBUG
 			DrakkarConsole.Log("Updater Normal REMOVE: "+obj);
 		#endif
-			instance.normalUpdate.BookRemove(obj);
+			if (instance != null) instance.normalUpdate.BookRemove(obj);
 		}
 	#endregion
 		#region POST
@@ -169,12 +169,12 @@ namespace Drakkar
 #endif
 			instance.postUpdate.Add(obj);
 		}
-		public static void RemovePost(IPostUpdatable obj) => instance.postUpdate.BookRemove(obj);
+		public static void RemovePost(IPostUpdatable obj) { if (instance != null) instance.postUpdate.BookRemove(obj); }
 		#endregion
 		#region LATE
-		public static void ClearPreLate() => instance.preLateUpdate.RemoveBooked();
-		public static void ClearLate() => instance.lateUpdate.RemoveBooked();
-		public static void ClearPostLate() => instance.postLateUpdate.RemoveBooked();
+		public static void ClearPreLate() { if (instance != null) instance.preLateUpdate.RemoveBooked(); }
+		public static void ClearLate() { if (instance != null) instance.lateUpdate.RemoveBooked(); }
+		public static void ClearPostLate() { if (instance != null) instance.postLateUpdate.RemoveBooked(); }
 		public static void AddPreLate(IPreLateUpdatable obj)
 		{
 		#if UNITY_EDITOR
@@ -188,10 +188,16 @@ namespace Drakkar
 		#endif
 			instance.preLateUpdate.Add(obj);
 		}
-		public static void RemovePreLate(IPreLateUpdatable obj) => instance.preLateUpdate.BookRemove(obj);
+		public static void RemovePreLate(IPreLateUpdatable obj) { if (instance != null) instance.preLateUpdate.BookRemove(obj); }
 		
 		public static void TryAddLate(ILateUpdatable obj)
 		{
+			// Guard: DrakkarUpdater sengaja TIDAK ada di scene gameplay, jadi
+			// instance == null. Tanpa guard, setiap animation event "StartTrail"
+			// pada klip pedang melempar NullReferenceException — dan kalau
+			// Console "Error Pause" aktif, Unity MENGHENTIKAN game tiap kali
+			// pemain klik (serangan).
+			if (instance == null) return;
 			if (!instance.lateUpdate.Contains(obj))
 				instance.lateUpdate.Add(obj);
 		}
@@ -210,10 +216,11 @@ namespace Drakkar
 		}
 		public static void TryRemoveLate(ILateUpdatable obj)
 		{
+			if (instance == null) return;     // lihat catatan di TryAddLate
 			if (instance.lateUpdate.Contains(obj))
 				instance.lateUpdate.BookRemove(obj);
 		}
-		public static void RemoveLate(ILateUpdatable obj) => instance.lateUpdate.BookRemove(obj);
+		public static void RemoveLate(ILateUpdatable obj) { if (instance != null) instance.lateUpdate.BookRemove(obj); }
 		public static void AddPostLate(IPostLateUpdatable obj)
 		{
 		#if UNITY_EDITOR

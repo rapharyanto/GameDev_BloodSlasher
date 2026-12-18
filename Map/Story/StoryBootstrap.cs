@@ -51,6 +51,18 @@ namespace BloodSlasher.Story
             TryCreate();
         }
 
+        /// <summary>
+        /// Dipanggil SEKALI setiap kali game dijalankan (sebelum scene pertama
+        /// dimuat). Semua data ending/achievement dari sesi atau versi lama
+        /// dibuang, jadi pemain selalu mulai sebagai pemain baru: tidak ada
+        /// trofi terbuka dan cuaca mulai dari hujan.
+        /// </summary>
+        [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.BeforeSceneLoad)]
+        private static void ResetSession()
+        {
+            AchievementStore.ResetForNewSession();
+        }
+
         private static void TryCreate()
         {
             // Hanya untuk scene yang punya main menu.
@@ -81,10 +93,17 @@ namespace BloodSlasher.Story
 
         private IEnumerator RebuildForScene()
         {
+            if (_buildInProgress) yield break;
+            _buildInProgress = true;
+
             yield return null;   // beri satu frame supaya objek scene siap
 
             _menuRoot = GameObject.Find("Menu");
-            if (_menuRoot == null) yield break;   // bukan scene menu
+            if (_menuRoot == null)
+            {
+                _buildInProgress = false;
+                yield break;     // bukan scene menu
+            }
 
             // Bersihkan objek lama (dari scene sebelumnya) supaya tidak menumpuk.
             // Destroy() baru berlaku di akhir frame, jadi tunggu satu frame sebelum
@@ -112,6 +131,27 @@ namespace BloodSlasher.Story
             if (_achievements != null) _achievements.SetIconVisible(false);
 
             yield return HookButtonsWhenReady();
+            _buildInProgress = false;
+        }
+
+        private bool _buildInProgress;
+
+        /// <summary>
+        /// Penjaga: kalau objek scene berubah (mis. scene dimuat ulang setelah
+        /// ending) dan _menuRoot sudah hilang, rakit ulang sistem menu.
+        /// Ini yang membuat main menu tetap bisa dipencet setelah ending.
+        /// </summary>
+        private void Update()
+        {
+            if (_buildInProgress) return;
+            if (_menuRoot != null) return;                 // masih terikat
+
+            // Saat gameplay objek "Menu" hanya dinonaktifkan, bukan dihancurkan,
+            // jadi Find() sesaat mengembalikan null dan kita tidak merebuild.
+            GameObject menu = GameObject.Find("Menu");
+            if (menu == null) return;
+
+            StartCoroutine(RebuildForScene());
         }
 
         private void DestroyChildrenByName(string name)
@@ -232,9 +272,12 @@ namespace BloodSlasher.Story
             {
                 _audioRoot = new GameObject("StoryAudio");
                 DontDestroyOnLoad(_audioRoot);
-                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Story/rain_loop", true, 0.50f);
+                _rainSource = MakeAudio(_audioRoot, "RainAudio", "Mission/rain_bgm_sound", true, 0.50f);
                 _thunderSource = MakeAudio(_audioRoot, "ThunderAudio", "Story/thunder", false, 0.80f);
-                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.95f);
+                // Klik pendek (0.075 s). Klip keyboard_typing lama panjangnya 28 s:
+                // dipanggil per huruf -> ratusan voice menumpuk dan suaranya baru
+                // berhenti jauh setelah narasi (bahkan sampai masuk gameplay).
+                _typeSource = MakeAudio(_audioRoot, "TypeAudio", "Story/type_click", false, 0.80f);
                 _uiSource = MakeAudio(_audioRoot, "UiAudio", "Story/ui_click", false, 0.60f);
                 _musicSource = MakeAudio(_audioRoot, "EndingMusic", "Story/ending_hope", false, 0.45f);
             }
@@ -315,6 +358,31 @@ namespace BloodSlasher.Story
 
         private IEnumerator HookButtonsWhenReady()
         {
+            // --- PULIHKAN MENU DULU ---
+            // Setelah ending, scene dimuat ulang tetapi objek ~StorySystem hidup
+            // terus (DontDestroyOnLoad). Tanpa blok ini canvas Menu masih
+            // blocksRaycasts = false dan panel MainMenu masih non-aktif dari
+            // sesi sebelumnya, jadi seluruh tombol menu mati ("main menu ngebug,
+            // gabisa dipencet samsek").
+            if (_menuRoot != null)
+            {
+                CanvasGroup menuGroup = _menuRoot.GetComponent<CanvasGroup>();
+                if (menuGroup != null)
+                {
+                    menuGroup.blocksRaycasts = true;
+                    menuGroup.interactable = true;
+                }
+
+                Transform mm = _menuRoot.transform.Find("MainMenu");
+                if (mm != null) mm.gameObject.SetActive(true);
+            }
+
+            if (_menuMusic != null) _menuMusic.mute = false;
+
+            Cursor.lockState = CursorLockMode.None;
+            Cursor.visible = true;
+            Time.timeScale = 1f;
+
             // Tunggu loading screen selesai supaya tombol menu sudah aktif.
             float guard = 0f;
             while (_loading != null && !_loading.IsFinished && guard < 30f)
